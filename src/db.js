@@ -21,13 +21,22 @@ const isConnectionError = e => /connection|not queryable|terminat|ECONNRESET|clo
 
 function postgres(url) {
   let client = null;
+  // 가끔 첫 연결이 20초 동안 붙지 않다가 실패해서("cannot connect"), 8초에 끊고 한 번 더 시도
+  const open = async () => {
+    const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 8000 });
+    // 연결이 도중에 끊기면 버리고, 다음 쿼리에서 새로 연결함
+    c.on('error', () => { if (client === c) client = null; });
+    await c.connect();
+    return c;
+  };
   const connect = async () => {
     if (!client) {
-      const c = new pg.Client({ connectionString: url });
-      // 연결이 도중에 끊기면 버리고, 다음 쿼리에서 새로 연결함
-      c.on('error', () => { if (client === c) client = null; });
-      await c.connect();
-      client = c;
+      try {
+        client = await open();
+      } catch (e) {
+        await new Promise(r => setTimeout(r, 300));
+        client = await open();
+      }
     }
     return client;
   };
