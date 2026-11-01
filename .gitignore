@@ -1,0 +1,9 @@
+# 설치 파일과 Cloudflare 작업 폴더
+node_modules/
+.wrangler/
+
+# 비밀값 (Riot 키, Supabase 주소는 Cloudflare 비밀값으로만 넣음)
+.dev.vars
+.env*
+
+*.log

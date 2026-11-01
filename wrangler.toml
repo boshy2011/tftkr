@@ -1,0 +1,32 @@
+# 사이트 주소: https://www.tftkr.workers.dev (www = 이 이름, tftkr = Cloudflare 계정 서브도메인)
+name = "www"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+# Postgres 연결 도구(pg)가 Node 기능을 씀
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+# 실제 사이트에 반영하기 전에 미리보기 주소로 확인할 수 있게 함 (npm run preview)
+preview_urls = true
+
+# 화면 파일 (index.html 등)
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# 통계 DB (Cloudflare D1)
+[[d1_databases]]
+binding = "DB"
+database_name = "tft"
+database_id = "fa0cfc1e-f194-4cd4-bcec-5a1237a116d6"
+
+# 1분마다 상위 랭커 게임을 모아 통계에 더함
+# (Riot 키 한도: 2분에 100번. 수집이 1분에 최대 31번 쓰고, 남는 몫은 전적검색용)
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+STATS_REGION = "kr"
+MATCHES_PER_RUN = "30"
+
+# Riot API 키는 여기에 쓰지 말고 `npx wrangler secret put RIOT_API_KEY` 로 넣으세요

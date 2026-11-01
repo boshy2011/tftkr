@@ -1,0 +1,98 @@
+// 서버(src/worker.js)의 DB 코드를 실제 Postgres 엔진(PGlite)에서 돌려 보는 시험.
+//   node tools/test-postgres.mjs
+// worker.js를 시험용으로 복사해서 안쪽 함수들을 꺼내 씀 (배포 코드는 건드리지 않음)
+import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { PGlite } from '@electric-sql/pglite';
+
+const root = new URL('..', import.meta.url);
+const dir = mkdtempSync(join(tmpdir(), 'tft-pgtest-'));
+let src = readFileSync(new URL('src/worker.js', root), 'utf8')
+  .replace(/^import .*$/gm, '')
+  .replace('export default {', 'const __worker = {');
+src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
+  `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
+  src + '\nexport { save, stats, deck, status, addMatch, refreshLadder, setMeta, getMeta, cleanup, PG_SCHEMA };\n';
+const file = join(dir, 'worker-test.mjs');
+writeFileSync(file, src);
+const w = await import(pathToFileURL(file).href);
+
+// PGlite를 서버가 쓰는 DB 모양(prepare/bind/first/all/run/batch)으로 감쌈
+const pgl = new PGlite();
+const toPg = sql => { let i = 0; return sql.replace(/\?/g, () => '$' + (++i)); };
+const num = rows => rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'bigint' ? Number(v) : v])));
+const stmt = (sql, params = []) => ({
+  sql, params,
+  bind: (...p) => stmt(sql, p),
+  all: async () => ({ results: num((await pgl.query(toPg(sql), params)).rows) }),
+  first: async () => num((await pgl.query(toPg(sql), params)).rows)[0] || null,
+  run: async () => { await pgl.query(toPg(sql), params); },
+});
+const db = {
+  kind: 'pg', maxParams: 30000,
+  prepare: sql => stmt(sql),
+  batch: async list => { await pgl.transaction(async tx => { for (const s of list) await tx.query(toPg(s.sql), s.params); }); },
+  exec: sql => pgl.exec(sql),
+  close: async () => {},
+};
+const env = { DB: db, STATS_REGION: 'kr' };
+
+await db.exec(w.PG_SCHEMA);
+await db.exec(w.PG_SCHEMA); // 두 번 실행해도 괜찮은지
+
+// 가짜 랭크 게임 2판 (18.5c 기간)
+const unit = (id, star, rarity, items = []) => ({ character_id: id, tier: star, rarity, itemNames: items });
+const player = (place, level, units) => ({
+  placement: place, level, puuid: 'p' + place,
+  traits: [{ name: 'TFT18_Brawler', num_units: 4, style: 2, tier_current: 2 }],
+  units,
+});
+const match = t => ({ info: {
+  queue_id: 1100, tft_set_number: 18, game_datetime: Date.parse('2026-10-30T12:00:00+09:00') + t,
+  participants: [1, 2, 3, 4, 5, 6, 7, 8].map(p => player(p, p < 3 ? 9 : 8, [
+    unit('TFT18_Sett', 3, 1, ['TFT_Item_Warmog', 'TFT_Item_Bramble', 'TFT_Item_Gargoyle']),
+    unit('TFT18_Ahri', 2, 4, ['TFT_Item_JeweledGauntlet', 'TFT_Item_Rabadon']),
+  ])),
+} });
+
+const patchState = { label: '18.5', set: 18 };
+for (const round of [1, 2]) {
+  const agg = new Map();
+  w.addMatch(agg, match(round), patchState);
+  await w.save(env, agg, ['KR_' + round], Date.now(), patchState, { day: '2026-11-01', count: 0 }, 'DIAMOND');
+}
+
+const ok = (cond, msg) => { console.log((cond ? '✅ ' : '❌ ') + msg); if (!cond) process.exitCode = 1; };
+const read = async res => res.json();
+
+const s = await read(await w.stats(new URL('https://x/api/stats?type=decks&tiers=DIAMOND'), env));
+ok(s.patch === '18.5c', `패치 이름: ${s.patch}`);
+ok(s.matches === 2, `모은 게임 수: ${s.matches}`);
+const d0 = s.rows[0];
+ok(d0 && d0.games === 16 && d0.lv9 === 4 && d0.s2 === 16, `덱 통계 합산: games=${d0?.games} lv9=${d0?.lv9} s2=${d0?.s2}`);
+ok(typeof d0.games === 'number', '숫자가 문자열이 아니라 숫자로 옴');
+
+const u = await read(await w.stats(new URL('https://x/api/stats?type=units&tiers=DIAMOND,MASTER'), env));
+ok(u.rows.length === 2 && u.rows.find(r => r.id === 'TFT18_Sett').three_star === 16, `챔피언 통계와 3성: ${JSON.stringify(u.rows.map(r => [r.id, r.games, r.three_star]))}`);
+
+const dd = await read(await w.deck(new URL(`https://x/api/deck?patch=18.5c&tiers=DIAMOND&id=${encodeURIComponent(d0.id)}`), env));
+ok(dd.hist.reduce((a, b) => a + b, 0) === 16 && dd.examples.length === 4, `덱 상세: 등수분포 ${dd.hist}, 예시 보드 ${dd.examples.length}개`);
+
+const st = await read(await w.status(env));
+ok(st.ok && st.players === 0, `상태 확인: ${JSON.stringify({ players: st.players })}`);
+
+const seen = (await pgl.query('SELECT COUNT(*) AS n FROM seen')).rows[0].n;
+ok(Number(seen) === 2, `처리한 게임 기록: ${seen}개`);
+
+// 정리: 세트 19가 시작됐다고 치고, 오래된 게임 목록과 세트 18 통계가 지워지는지
+await pgl.query("INSERT INTO seen (id, created) VALUES ('KR_old', $1)", [Date.now() - 40 * 86400e3]);
+await pgl.query("INSERT INTO t_units (patch, tier, id, games, place_sum, top4, wins) VALUES ('19.1', 'DIAMOND', 'TFT19_X', 1, 1, 1, 1)");
+await w.setMeta(env, 'tft_set', 19).run();
+const cleaned = await w.cleanup(env, Date.now());
+const left = async t => Number((await pgl.query(`SELECT COUNT(*) AS n FROM ${t}`)).rows[0].n);
+ok(cleaned && await left('t_decks') === 0 && await left('deck_examples') === 0 && await left('t_units') === 1,
+  `세트 바뀌면 지난 세트 정리: 덱 ${await left('t_decks')}, 보드 예시 ${await left('deck_examples')}, 챔피언(19.1만 남음) ${await left('t_units')}`);
+ok(await left('seen') === 2, `30일 지난 게임 기록 삭제: 남은 ${await left('seen')}개`);
+ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 않음');

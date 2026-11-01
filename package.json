@@ -1,0 +1,18 @@
+{
+  "name": "tft",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "preview": "wrangler versions upload --preview-alias preview",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute tft --remote --file=schema.sql",
+    "db:init-local": "wrangler d1 execute tft --local --file=schema.sql"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.7",
+    "wrangler": "^4.20.0"
+  },
+  "dependencies": {
+    "pg": "^8.16.3"
+  }
+}
