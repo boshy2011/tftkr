@@ -3,7 +3,7 @@
 // - /api/stats  : 덱·챔피언·아이템 순위 (DB에 모아 둔 통계)
 // - /api/deck   : 덱 하나의 등수 분포와 1~2등 예시 보드
 // - /api/status : 서버 상태 확인
-// - 1분마다(cron) 아이언~챌린저 랭크 게임을 모아 티어별 통계에 더함
+// - 1분마다(cron) 다이아몬드~챌린저 랭크 게임을 모아 티어별 통계에 더함
 // 그 밖의 주소는 public/ 폴더의 화면 파일을 그대로 보여 줌
 // DB: Supabase Postgres (비밀값 DATABASE_URL, src/db.js)
 import { openDb, bulkInsert } from './db.js';
@@ -322,7 +322,11 @@ async function player(url, env) {
 
 // 랭크 티어 (높은 순). 게임은 그 게임을 가져온 플레이어의 티어로 나눠 저장하고,
 // 화면에서 "다이아몬드 이상"을 고르면 챌린저~다이아몬드를 합쳐서 보여 줌
-const TIERS = ['CHALLENGER', 'GRANDMASTER', 'MASTER', 'DIAMOND', 'EMERALD', 'PLATINUM', 'GOLD', 'SILVER', 'BRONZE', 'IRON'];
+// 다이아몬드 이상만 모음. 에메랄드 이하는 플레이어가 랭크 게임을 적게 해서 같은 시간을 써도
+// 모이는 게 적고, 통계로도 잘 보지 않아서 뺌 (TIERS_RULE 2에서 그 기록도 지움)
+const TIERS = ['CHALLENGER', 'GRANDMASTER', 'MASTER', 'DIAMOND'];
+const DROPPED_TIERS = ['EMERALD', 'PLATINUM', 'GOLD', 'SILVER', 'BRONZE', 'IRON'];
+const TIERS_RULE = 2;
 
 // ?tiers=CHALLENGER,MASTER 처럼 여러 티어를 골라서 합쳐 볼 수 있음.
 // (예전 방식 ?tier=DIAMOND 는 "다이아몬드 이상"으로 처리)
@@ -722,17 +726,30 @@ async function resetDecksIfRuleChanged(env) {
   return true;
 }
 
+// 모으는 티어가 바뀌었으면(다이아몬드 이상만) 뺀 티어의 통계·플레이어 명단을 한 번 지움
+async function dropTiersIfRuleChanged(env) {
+  if (Number(await getMeta(env, 'tiers_rule')) === TIERS_RULE) return false;
+  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 'players'];
+  await env.DB.batch([
+    ...tables.map(t => env.DB.prepare(`DELETE FROM ${t} WHERE tier IN (${inList(DROPPED_TIERS)})`).bind(...DROPPED_TIERS)),
+    setMeta(env, 'tiers_rule', TIERS_RULE),
+  ]);
+  return true;
+}
+
 async function collectOnce(env, now) {
   const r = ROUTES[env.STATS_REGION || 'kr'];
   const perRun = parseInt(env.MATCHES_PER_RUN || '12', 10);
 
   // 덱을 나누는 규칙이 바뀌었으면 덱 통계를 한 번 지우고 새 규칙으로 다시 쌓음 (그 회차는 지우기만)
   if (await resetDecksIfRuleChanged(env)) return;
+  // 모으는 티어가 바뀌었으면 뺀 티어 기록을 한 번 지움 (그 회차는 지우기만)
+  if (await dropTiersIfRuleChanged(env)) return;
 
   // 6시간마다 오래된 기록 정리 (그 회차는 정리만)
   if (await cleanup(env, now)) return;
 
-  // 12시간마다 아이언~챌린저 플레이어 명단을 갱신 (그 회차는 명단만)
+  // 12시간마다 다이아몬드~챌린저 플레이어 명단을 갱신 (그 회차는 명단만)
   const ladderAt = await getMeta(env, 'ladder_at');
   if (!ladderAt || now - Number(ladderAt) > 12 * 3600e3) {
     env.step = 'ladder';
@@ -781,8 +798,8 @@ async function collectOnce(env, now) {
   await save(env, agg, done, now, patch, tier);
 }
 
-// 챌린저·그랜드마스터·마스터는 전체 명단(티어마다 최대 1000명), 다이아몬드~아이언은
-// 단계(I~IV)마다 첫 페이지(약 200명)를 받아 티어와 함께 저장 (Riot 요청 31번)
+// 챌린저·그랜드마스터·마스터는 전체 명단(티어마다 최대 1000명), 다이아몬드는
+// 단계(I~IV)마다 첫 페이지(약 200명)를 받아 티어와 함께 저장 (Riot 요청 7번)
 async function refreshLadder(env, r) {
   const base = `https://${r.platform}.api.riotgames.com/tft/league/v1`;
   const apex = await Promise.all(['challenger', 'grandmaster', 'master'].map(t =>

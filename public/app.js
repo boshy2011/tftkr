@@ -458,17 +458,17 @@
     view[k] = { data: null, patch: '', sort: 'avg', q: '', cost: 0, cat: load('tft.itemcat', 'normal'), loading: false, open: new Set(), details: {} };
   });
 
-  // 랭크 티어 필터 (모든 순위 페이지가 같은 값을 씀). 체크한 티어들의 게임을 합쳐서 보여 줌
+  // 랭크 티어 필터 (모든 순위 페이지가 같은 값을 씀). 체크한 티어들의 게임을 합쳐서 보여 줌.
+  // 서버가 다이아몬드 이상만 모아서 그 4개만 고를 수 있음
   const TIER_OPTIONS = [
     ['CHALLENGER', '챌린저'], ['GRANDMASTER', '그랜드마스터'], ['MASTER', '마스터'], ['DIAMOND', '다이아몬드'],
-    ['EMERALD', '에메랄드'], ['PLATINUM', '플래티넘'], ['GOLD', '골드'], ['SILVER', '실버'], ['BRONZE', '브론즈'], ['IRON', '아이언'],
   ];
   const ALL_TIERS = TIER_OPTIONS.map(o => o[0]);
   const DEFAULT_TIERS = ['CHALLENGER', 'GRANDMASTER', 'MASTER', 'DIAMOND'];
   // 사이트를 열 때마다 다이아몬드 이상(챌린저~다이아몬드)이 체크된 상태로 시작
   let statTiers = DEFAULT_TIERS.slice();
   const tiersKey = () => statTiers.join(',');
-  const tierLabel = () => statTiers.length === ALL_TIERS.length ? '전체 티어'
+  const tierLabel = () => statTiers.length === ALL_TIERS.length ? '다이아몬드 이상'
     : statTiers.map(t => TIER_OPTIONS.find(o => o[0] === t)[1]).join('·');
   // 티어 고르기: 버튼을 누르면 아래로 목록이 열림 (낮은 티어부터, 티어 문장·이름·게임 수·체크 표시)
   // 랭크 문장: Community Dragon에서 가끔 안 불러와져서(에메랄드 등) 사이트 안 tiers 폴더에 넣어 둔 svg를 씀
@@ -477,7 +477,7 @@
   const tierName = t => TIER_OPTIONS.find(o => o[0] === t)[1];
   const tierButtonLabel = () => {
     const n = statTiers.length, last = statTiers[n - 1];
-    if (n === ALL_TIERS.length) return '전체 티어';
+    if (n === ALL_TIERS.length) return '다이아몬드 이상';
     if (n === 1) return tierName(last);
     // 챌린저부터 빈틈없이 골랐으면 "다이아몬드 이상"처럼 표시
     if (statTiers.every((t, i) => t === ALL_TIERS[i])) return tierName(last) + ' 이상';
@@ -612,7 +612,7 @@
   function renderStats(k) {
     const v = view[k], d = v.data, box = $('sv-' + k);
     if (!d.patch || !d.rows.length) {
-      box.innerHTML = '<div class="state"><b>' + tierLabel() + ' 게임을 아직 모으는 중이에요</b><span>서버가 1분마다 아이언~챌린저 랭크 게임을 모아요. 조금 뒤에 다시 보거나 다른 티어를 골라 보세요.</span>' +
+      box.innerHTML = '<div class="state"><b>' + tierLabel() + ' 게임을 아직 모으는 중이에요</b><span>서버가 1분마다 다이아몬드~챌린저 랭크 게임을 모아요. 조금 뒤에 다시 보거나 다른 티어를 골라 보세요.</span>' +
         tierSelect(k) + '</div>';
       bindTierSelect(k);
       return;

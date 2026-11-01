@@ -14,7 +14,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
   .replace('export default {', 'const __worker = {');
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
-  src + '\nexport { save, stats, deck, status, addMatch, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, PG_SCHEMA };\n';
+  src + '\nexport { save, stats, deck, status, addMatch, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropTiersIfRuleChanged, PG_SCHEMA };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
@@ -132,6 +132,16 @@ const firstReset = await w.resetDecksIfRuleChanged(env);
 const decksLeft = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_decks')).rows[0].n) + Number((await pgl.query('SELECT COUNT(*) AS n FROM deck_examples')).rows[0].n);
 const unitsAfter = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_units')).rows[0].n);
 ok(firstReset && decksLeft === 0 && unitsAfter === unitsBefore && !(await w.resetDecksIfRuleChanged(env)), `덱 규칙 변경 시 덱 통계 초기화: 남은 덱 ${decksLeft}, 챔피언 ${unitsBefore}→${unitsAfter}`);
+
+// 모으는 티어가 바뀌면 뺀 티어(에메랄드 이하) 기록만 한 번 지움, 두 번째는 지우지 않음
+await pgl.query("INSERT INTO t_units (patch, tier, id, games, place_sum, top4, wins) VALUES ('18.5c', 'GOLD', 'TFT18_Sett', 1, 1, 1, 1)");
+await pgl.query("INSERT INTO players (puuid, checked, tier) VALUES ('low', 0, 'IRON'), ('high', 0, 'MASTER')");
+const dropped = await w.dropTiersIfRuleChanged(env);
+const goldLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_units WHERE tier = 'GOLD'")).rows[0].n);
+const playersLeft = (await pgl.query('SELECT puuid FROM players ORDER BY puuid')).rows.map(r => r.puuid).join(',');
+ok(dropped && goldLeft === 0 && playersLeft === 'high' && unitsAfter === Number((await pgl.query('SELECT COUNT(*) AS n FROM t_units')).rows[0].n) && !(await w.dropTiersIfRuleChanged(env)),
+  `하위 티어 기록 삭제: 골드 통계 ${goldLeft}개, 남은 플레이어 ${playersLeft}`);
+await pgl.query("DELETE FROM players");
 
 // 수집 기간: 지금 패치(18.5c)가 목표보다 적으면 18.5c만, 다 차면 바로 아래 패치(18.5b)부터
 await w.setMeta(env, 'tft_set', 18).run();
