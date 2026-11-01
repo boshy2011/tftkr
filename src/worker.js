@@ -738,6 +738,19 @@ async function dropTiersIfRuleChanged(env) {
   return true;
 }
 
+// 지금 패치(목록의 마지막 패치, 18.5c) 말고 다른 패치 기록을 한 번 지움 (규칙 번호를 올리면 다시 한 번)
+const PATCHES_RULE = 1;
+async function dropOldPatchesIfRuleChanged(env) {
+  if (Number(await getMeta(env, 'patches_rule')) === PATCHES_RULE) return false;
+  const keep = PATCHES[PATCHES.length - 1].patch;
+  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 'deck_examples'];
+  await env.DB.batch([
+    ...tables.map(t => env.DB.prepare(`DELETE FROM ${t} WHERE patch <> ?`).bind(keep)),
+    setMeta(env, 'patches_rule', PATCHES_RULE),
+  ]);
+  return true;
+}
+
 async function collectOnce(env, now) {
   const r = ROUTES[env.STATS_REGION || 'kr'];
   const perRun = parseInt(env.MATCHES_PER_RUN || '12', 10);
@@ -746,6 +759,8 @@ async function collectOnce(env, now) {
   if (await resetDecksIfRuleChanged(env)) return;
   // 모으는 티어가 바뀌었으면 뺀 티어 기록을 한 번 지움 (그 회차는 지우기만)
   if (await dropTiersIfRuleChanged(env)) return;
+  // 지금 패치 말고 다른 패치 기록을 한 번 지움 (그 회차는 지우기만)
+  if (await dropOldPatchesIfRuleChanged(env)) return;
 
   // 6시간마다 오래된 기록 정리 (그 회차는 정리만)
   if (await cleanup(env, now)) return;

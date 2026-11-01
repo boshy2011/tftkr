@@ -14,7 +14,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
   .replace('export default {', 'const __worker = {');
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
-  src + '\nexport { save, stats, deck, status, addMatch, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropTiersIfRuleChanged, PG_SCHEMA };\n';
+  src + '\nexport { save, stats, deck, status, addMatch, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropTiersIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
@@ -142,6 +142,14 @@ const playersLeft = (await pgl.query('SELECT puuid FROM players ORDER BY puuid')
 ok(dropped && goldLeft === 0 && playersLeft === 'high' && unitsAfter === Number((await pgl.query('SELECT COUNT(*) AS n FROM t_units')).rows[0].n) && !(await w.dropTiersIfRuleChanged(env)),
   `하위 티어 기록 삭제: 골드 통계 ${goldLeft}개, 남은 플레이어 ${playersLeft}`);
 await pgl.query("DELETE FROM players");
+
+// 지금 패치(18.5c) 말고 다른 패치 기록만 한 번 지움
+await pgl.query("INSERT INTO t_units (patch, tier, id, games, place_sum, top4, wins) VALUES ('18.5b', 'MASTER', 'TFT18_Sett', 1, 1, 1, 1)");
+await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('18.5b', 'MASTER', 1, 0)");
+const droppedOld = await w.dropOldPatchesIfRuleChanged(env);
+const oldLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_units WHERE patch <> '18.5c'")).rows[0].n) + Number((await pgl.query("SELECT COUNT(*) AS n FROM t_patches WHERE patch <> '18.5c'")).rows[0].n);
+const curLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_units WHERE patch = '18.5c'")).rows[0].n);
+ok(droppedOld && oldLeft === 0 && curLeft === unitsAfter && !(await w.dropOldPatchesIfRuleChanged(env)), `지난 패치 기록 삭제: 남은 지난 패치 ${oldLeft}개, 18.5c 챔피언 ${curLeft}개`);
 
 // 수집 기간: 지금 패치(18.5c)만 계속 (목표 없음)
 await w.setMeta(env, 'tft_set', 18).run();
