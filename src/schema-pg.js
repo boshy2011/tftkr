@@ -47,6 +47,30 @@ CREATE TABLE IF NOT EXISTS t_decks (
 -- 나중에 더한 칸 (이미 만들어진 표에도 추가)
 ALTER TABLE t_decks ADD COLUMN IF NOT EXISTS traits TEXT;
 
+-- 덱 안에서 챔피언별: 몇 판에 들어갔는지, 그때 등수, 2·3성 판 수
+CREATE TABLE IF NOT EXISTS t_deck_units (
+  patch TEXT NOT NULL, tier TEXT NOT NULL, deck TEXT NOT NULL, unit TEXT NOT NULL,
+  rarity INTEGER NOT NULL DEFAULT 0,
+  games INTEGER NOT NULL, place_sum INTEGER NOT NULL, top4 INTEGER NOT NULL,
+  s2 INTEGER NOT NULL DEFAULT 0, s3 INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (patch, tier, deck, unit)
+);
+
+-- 덱 안에서 그 챔피언이 든 아이템 횟수와 그때 등수 합
+CREATE TABLE IF NOT EXISTS t_deck_unit_items (
+  patch TEXT NOT NULL, tier TEXT NOT NULL, deck TEXT NOT NULL, unit TEXT NOT NULL, item TEXT NOT NULL,
+  n INTEGER NOT NULL, place_sum INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (patch, tier, deck, unit, item)
+);
+ALTER TABLE t_deck_unit_items ADD COLUMN IF NOT EXISTS place_sum INTEGER NOT NULL DEFAULT 0;
+
+-- 덱과 상관없이 챔피언이 든 아이템 횟수와 그때 등수 합 (덱 판수가 적을 때 추천 아이템으로 씀)
+CREATE TABLE IF NOT EXISTS t_unit_items (
+  patch TEXT NOT NULL, tier TEXT NOT NULL, unit TEXT NOT NULL, item TEXT NOT NULL,
+  n INTEGER NOT NULL, place_sum INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (patch, tier, unit, item)
+);
+
 CREATE TABLE IF NOT EXISTS deck_examples (
   patch TEXT NOT NULL, deck TEXT NOT NULL,
   placement INTEGER NOT NULL, level INTEGER NOT NULL,

@@ -340,6 +340,34 @@ async function deck(url, env) {
   const examples = (await env.DB
     .prepare('SELECT placement, level, board FROM deck_examples WHERE patch = ? AND deck = ? ORDER BY placement ASC, created DESC LIMIT 6')
     .bind(patch, id).all()).results.map(e => ({ placement: e.placement, level: e.level, ...JSON.parse(e.board) }));
+  // 이 덱에 들어간 챔피언 (5% 이상 들어간 것만)과 챔피언마다 이 덱에서 많이 든 아이템 5개 (그때 등수 합 포함)
+  const units = (await env.DB
+    .prepare(`SELECT unit AS id, MAX(rarity) AS rarity, SUM(games) AS games, SUM(place_sum) AS place_sum, SUM(top4) AS top4, SUM(s2) AS s2, SUM(s3) AS s3
+      FROM t_deck_units WHERE patch = ? AND deck = ? AND tier IN (${inList(tiers)}) GROUP BY unit HAVING SUM(games) * 20 >= ? ORDER BY games DESC LIMIT 20`)
+    .bind(patch, id, ...tiers, row.games).all()).results;
+  if (units.length) {
+    const items = (await env.DB
+      .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_unit_items WHERE patch = ? AND deck = ? AND tier IN (${inList(tiers)}) GROUP BY unit, item ORDER BY n DESC`)
+      .bind(patch, id, ...tiers).all()).results;
+    units.forEach(u => { u.items = items.filter(i => i.unit === u.id).slice(0, 5).map(i => ({ id: i.item, n: i.n, place_sum: i.place_sum })); });
+  }
+  // 덱 판수가 적을 때 쓸, 덱과 상관없는 챔피언별 많이 든 아이템 5개 (이 덱에 나온 챔피언만)
+  const ids = [...new Set([...units.map(u => u.id), ...examples.flatMap(e => e.units.map(u => u.id))])];
+  const unitItems = {};
+  if (ids.length) {
+    const rows = (await env.DB
+      .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_items
+        WHERE patch = ? AND tier IN (${inList(tiers)}) AND unit IN (${inList(ids)}) GROUP BY unit, item ORDER BY n DESC`)
+      .bind(patch, ...tiers, ...ids).all()).results;
+    // 사용률을 계산할 챔피언 전체 판 수
+    const games = Object.fromEntries((await env.DB
+      .prepare(`SELECT id, SUM(games) AS games FROM t_units WHERE patch = ? AND tier IN (${inList(tiers)}) AND id IN (${inList(ids)}) GROUP BY id`)
+      .bind(patch, ...tiers, ...ids).all()).results.map(r => [r.id, r.games]));
+    for (const r of rows) {
+      const u = unitItems[r.unit] || (unitItems[r.unit] = { games: games[r.unit] || 0, items: [] });
+      if (u.items.length < 5) u.items.push({ id: r.item, n: r.n, place_sum: r.place_sum });
+    }
+  }
   return json({
     patch, id,
     games: row.games, place_sum: row.place_sum, top4: row.top4, wins: row.wins,
@@ -349,6 +377,8 @@ async function deck(url, env) {
     three: [row.s1, row.s2, row.s3].map(n => n || 0),
     sample: row.sample,
     traits: row.traits,
+    units,
+    unitItems,
     examples,
   }, 200, 120);
 }
@@ -384,7 +414,7 @@ async function cleanup(env, now) {
     const patches = (await env.DB.prepare('SELECT DISTINCT patch FROM t_patches UNION SELECT DISTINCT patch FROM deck_examples').all()).results
       .map(r => r.patch).filter(p => /^\d+\./.test(p) && setOf(p) < set);
     if (patches.length) {
-      for (const t of ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 'deck_examples']) {
+      for (const t of ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 'deck_examples']) {
         stmts.push(env.DB.prepare(`DELETE FROM ${t} WHERE patch IN (${inList(patches)})`).bind(...patches));
       }
     }
@@ -392,6 +422,29 @@ async function cleanup(env, now) {
   stmts.push(setMeta(env, 'cleanup_at', now));
   await env.DB.batch(stmts);
   return true;
+}
+
+// 어느 기간의 게임을 가져올지 (Riot 게임 목록 요청에 붙일 startTime/endTime):
+// 1) 지금 패치 게임이 CURRENT_GOAL판이 될 때까지는 지금 패치만
+// 2) 그다음 지난 패치를 최신부터 낮은 순서로 (18.5b → 18.5 → 18.4b …) 하나씩 backfillTarget까지
+// 3) 다 채웠으면 다시 지금 패치
+const CURRENT_GOAL = 10000;
+async function collectRange(env) {
+  const curSet = Number(await getMeta(env, 'tft_set')) || 0;
+  const have = Object.fromEntries((await env.DB.prepare('SELECT patch, SUM(matches) AS matches FROM t_patches GROUP BY patch').all()).results.map(p => [p.patch, Number(p.matches)]));
+  const last = PATCHES[PATCHES.length - 1];
+  const current = `&startTime=${Math.floor(last.from / 1000)}`;
+  // 지금 패치: 목록의 마지막 패치와, 목록 이후 자동으로 번호가 붙은 새 패치(18.6 등)
+  const older = new Set(PATCHES.slice(0, -1).map(p => p.patch));
+  const curHave = Object.entries(have).filter(([p]) => !older.has(p) && setOf(p) >= curSet).reduce((s, [, n]) => s + n, 0);
+  if (curHave < CURRENT_GOAL) return current;
+  // 지난 세트 패치는 다시 모으지 않음 (세트가 바뀌면 지난 세트 기록은 지움)
+  for (let i = PATCHES.length - 2; i >= 0; i--) {
+    if (setOf(PATCHES[i].patch) >= curSet && (have[PATCHES[i].patch] || 0) < backfillTarget(i)) {
+      return `&startTime=${Math.floor(PATCHES[i].from / 1000)}&endTime=${Math.floor(PATCHES[i + 1].from / 1000)}`;
+    }
+  }
+  return current;
 }
 
 async function collectOnce(env, now) {
@@ -417,15 +470,7 @@ async function collectOnce(env, now) {
   // 2분마다 티어를 돌아가며 그 티어 플레이어들의 게임을 가져옴
   const tier = TIERS[Math.floor(now / 120000) % TIERS.length];
 
-  // 짝수 분에는 최신 게임, 홀수 분에는 아직 덜 모인 지난 패치 기간의 게임을 가져옴
-  let range = '';
-  const curSet = Number(await getMeta(env, 'tft_set')) || 0;
-  if (new Date(now).getUTCMinutes() % 2) {
-    const have = Object.fromEntries((await env.DB.prepare('SELECT patch, SUM(matches) AS matches FROM t_patches GROUP BY patch').all()).results.map(p => [p.patch, p.matches]));
-    // 지난 세트 패치는 다시 모으지 않음 (세트가 바뀌면 지난 세트 기록은 지움)
-    const i = PATCHES.findIndex((p, i) => i < PATCHES.length - 1 && setOf(p.patch) >= curSet && (have[p.patch] || 0) < backfillTarget(i));
-    if (i >= 0) range = `&startTime=${Math.floor(PATCHES[i].from / 1000)}&endTime=${Math.floor(PATCHES[i + 1].from / 1000)}`;
-  }
+  const range = await collectRange(env);
   // 한 회차에 Riot 요청을 perRun번까지 씀 (키 한도: 2분에 100번, 나머지는 전적검색용).
   // 한 사람에게서 새 게임이 적으면 같은 티어의 다음 사람으로 넘어가서 채움
   const patch = await tftPatch(env);
@@ -497,7 +542,7 @@ function addMatch(agg, m, patchState) {
   }
   const patch = patchForTime(i.game_datetime, patchState);
   if (!patch) return;
-  if (!agg.has(patch)) agg.set(patch, { matches: 0, units: new Map(), items: new Map(), decks: new Map(), augments: new Map(), examples: [] });
+  if (!agg.has(patch)) agg.set(patch, { matches: 0, units: new Map(), items: new Map(), decks: new Map(), augments: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), examples: [] });
   const a = agg.get(patch);
   a.matches++;
   // 게임 데이터에 어떤 항목이 오는지 상태 확인용으로 기록 (증강 포함 여부 등)
@@ -513,6 +558,14 @@ function addMatch(agg, m, patchState) {
         bump(a.units, u.character_id, place, u.tier === 3 ? 1 : 0);
       }
       for (const item of u.itemNames || []) bump(a.items, item, place, 0);
+      // 챔피언별 아이템: 같은 아이템을 두 개 들어도 한 번만 셈 (사용률이 100%를 넘지 않게)
+      for (const item of new Set(u.itemNames || [])) {
+        const k = u.character_id + '\n' + item;
+        let ui = a.unitItems.get(k);
+        if (!ui) a.unitItems.set(k, ui = { unit: u.character_id, item, n: 0, place_sum: 0 });
+        ui.n++;
+        ui.place_sum += place;
+      }
     }
     const d = deckOf(p);
     if (!d) continue;
@@ -525,6 +578,27 @@ function addMatch(agg, m, patchState) {
     // 리롤덱인지: 1·2·3코스트 챔피언 중 3성이 있었는지 (보드마다 코스트별 1번만 셈)
     const threeCosts = new Set(units.filter(u => u.tier === 3).map(u => RARITY_COST[u.rarity]).filter(c => c && c <= 3));
     threeCosts.forEach(c => { s.three[c - 1]++; });
+    // 덱 상세용: 이 덱에서 챔피언마다 들어간 판 수·등수·별, 든 아이템 (같은 챔피언 여러 개면 한 번만 셈)
+    const inDeck = new Set();
+    for (const u of units) {
+      if (inDeck.has(u.character_id)) continue;
+      inDeck.add(u.character_id);
+      const key = d.id + '\n' + u.character_id;
+      let du = a.deckUnits.get(key);
+      if (!du) a.deckUnits.set(key, du = { deck: d.id, unit: u.character_id, rarity: u.rarity || 0, games: 0, place_sum: 0, top4: 0, s2: 0, s3: 0 });
+      du.games++;
+      du.place_sum += place;
+      if (place <= 4) du.top4++;
+      if (u.tier === 2) du.s2++;
+      if (u.tier === 3) du.s3++;
+      for (const item of new Set(u.itemNames || [])) {
+        const ik = key + '\n' + item;
+        let di = a.deckItems.get(ik);
+        if (!di) a.deckItems.set(ik, di = { deck: d.id, unit: u.character_id, item, n: 0, place_sum: 0 });
+        di.n++;
+        di.place_sum += place;
+      }
+    }
     // 1~2등 보드는 덱 상세의 예시로 저장
     if (place <= 2) {
       a.examples.push({
@@ -575,7 +649,8 @@ const addTo = t => ['games', 'place_sum', 'top4', 'wins'].map(c => `${c} = ${t}.
 const OPS_COLS = ['lv7', 'lv8', 'lv9', 'lv10', 's1', 's2', 's3'];
 const OPS_SUM = OPS_COLS.map(c => `SUM(${c}) AS ${c}`).join(', ');
 // Riot 기록의 rarity 값 → 챔피언 코스트
-const RARITY_COST = { 0: 1, 1: 2, 2: 3, 3: 3, 4: 4, 5: 4, 6: 5, 7: 5 };
+// (세트 18 기준: 0~4가 1~5코스트. 예전 세트의 6은 5코스트)
+const RARITY_COST = { 0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 6: 5 };
 
 // 한 회차에 모은 통계를 표마다 여러 줄씩 한 번에 넣음
 async function save(env, agg, done, now, patchState, tier) {
@@ -599,6 +674,15 @@ async function save(env, agg, done, now, patchState, tier) {
     stmts.push(...bulkInsert(db, `INSERT INTO t_decks (patch, tier, id, ${STAT}, sample, traits, ${deckCols.join(', ')})`, 9 + deckCols.length,
       [...a.decks].map(([id, s]) => [patch, tier, id, s.games, s.place_sum, s.top4, s.wins, s.sample, s.traits, s.level, ...s.hist, ...s.lv, ...s.three]),
       `ON CONFLICT(patch, tier, id) DO UPDATE SET ${addTo('t_decks')}, traits = COALESCE(t_decks.traits, excluded.traits), ${deckCols.map(c => `${c} = t_decks.${c} + excluded.${c}`).join(', ')}`));
+    stmts.push(...bulkInsert(db, 'INSERT INTO t_deck_units (patch, tier, deck, unit, rarity, games, place_sum, top4, s2, s3)', 10,
+      [...a.deckUnits.values()].map(u => [patch, tier, u.deck, u.unit, u.rarity, u.games, u.place_sum, u.top4, u.s2, u.s3]),
+      'ON CONFLICT(patch, tier, deck, unit) DO UPDATE SET ' + ['games', 'place_sum', 'top4', 's2', 's3'].map(c => `${c} = t_deck_units.${c} + excluded.${c}`).join(', ')));
+    stmts.push(...bulkInsert(db, 'INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum)', 7,
+      [...a.deckItems.values()].map(i => [patch, tier, i.deck, i.unit, i.item, i.n, i.place_sum]),
+      'ON CONFLICT(patch, tier, deck, unit, item) DO UPDATE SET n = t_deck_unit_items.n + excluded.n, place_sum = t_deck_unit_items.place_sum + excluded.place_sum'));
+    stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum)', 6,
+      [...a.unitItems.values()].map(i => [patch, tier, i.unit, i.item, i.n, i.place_sum]),
+      'ON CONFLICT(patch, tier, unit, item) DO UPDATE SET n = t_unit_items.n + excluded.n, place_sum = t_unit_items.place_sum + excluded.place_sum'));
     // 덱마다 예시 보드는 6개까지만 (이미 6개면 아무것도 쓰지 않음). 한 회차에 최대 20개만 시도
     for (const e of a.examples.slice(0, 20)) {
       stmts.push(db.prepare('INSERT INTO deck_examples (patch, deck, placement, level, board, created) SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS INTEGER), CAST(? AS INTEGER), CAST(? AS TEXT), CAST(? AS BIGINT) WHERE (SELECT COUNT(*) FROM deck_examples WHERE patch = ? AND deck = ?) < 6')

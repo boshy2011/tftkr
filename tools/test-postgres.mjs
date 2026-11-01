@@ -14,7 +14,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
   .replace('export default {', 'const __worker = {');
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
-  src + '\nexport { save, stats, deck, status, addMatch, refreshLadder, setMeta, getMeta, cleanup, PG_SCHEMA };\n';
+  src + '\nexport { save, stats, deck, status, addMatch, refreshLadder, setMeta, getMeta, cleanup, collectRange, PG_SCHEMA };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
@@ -80,6 +80,11 @@ ok(u.rows.length === 2 && u.rows.find(r => r.id === 'TFT18_Sett').three_star ===
 
 const dd = await read(await w.deck(new URL(`https://x/api/deck?patch=18.5c&tiers=DIAMOND&id=${encodeURIComponent(d0.id)}`), env));
 ok(dd.hist.reduce((a, b) => a + b, 0) === 16 && dd.examples.length === 4, `덱 상세: 등수분포 ${dd.hist}, 예시 보드 ${dd.examples.length}개`);
+const sett = dd.units.find(x => x.id === 'TFT18_Sett');
+ok(dd.units.length === 2 && sett.games === 16 && sett.s3 === 16 && sett.items.length === 3 && sett.items[0].n === 16 && sett.items[0].place_sum === 72,
+  `덱 챔피언·아이템: ${JSON.stringify(dd.units.map(x => [x.id, x.games, x.s3, x.items.length]))}`);
+const ahriAll = dd.unitItems.TFT18_Ahri;
+ok(ahriAll && ahriAll.games === 16 && ahriAll.items.length === 2 && ahriAll.items[0].n === 16, `챔피언 전체 추천 아이템: ${JSON.stringify(ahriAll)}`);
 
 const st = await read(await w.status(env));
 ok(st.ok && st.players === 0, `상태 확인: ${JSON.stringify({ players: st.players })}`);
@@ -87,13 +92,22 @@ ok(st.ok && st.players === 0, `상태 확인: ${JSON.stringify({ players: st.pla
 const seen = (await pgl.query('SELECT COUNT(*) AS n FROM seen')).rows[0].n;
 ok(Number(seen) === 2, `처리한 게임 기록: ${seen}개`);
 
+// 수집 기간: 지금 패치(18.5c)가 목표보다 적으면 18.5c만, 다 차면 바로 아래 패치(18.5b)부터
+await w.setMeta(env, 'tft_set', 18).run();
+const r1 = await w.collectRange(env);
+ok(r1.includes('startTime=' + Date.parse('2026-10-28T06:00:00+09:00') / 1000) && !r1.includes('endTime'), `지금 패치만 모음: ${r1}`);
+await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('18.5c', 'GOLD', 20000, 0)");
+const r2 = await w.collectRange(env);
+ok(r2.includes('startTime=' + Date.parse('2026-10-23T06:00:00+09:00') / 1000) && r2.includes('endTime=' + Date.parse('2026-10-28T06:00:00+09:00') / 1000), `다 차면 18.5b부터: ${r2}`);
+await pgl.query("DELETE FROM t_patches WHERE tier = 'GOLD'");
+
 // 정리: 세트 19가 시작됐다고 치고, 오래된 게임 목록과 세트 18 통계가 지워지는지
 await pgl.query("INSERT INTO seen (id, created) VALUES ('KR_old', $1)", [Date.now() - 40 * 86400e3]);
 await pgl.query("INSERT INTO t_units (patch, tier, id, games, place_sum, top4, wins) VALUES ('19.1', 'DIAMOND', 'TFT19_X', 1, 1, 1, 1)");
 await w.setMeta(env, 'tft_set', 19).run();
 const cleaned = await w.cleanup(env, Date.now());
 const left = async t => Number((await pgl.query(`SELECT COUNT(*) AS n FROM ${t}`)).rows[0].n);
-ok(cleaned && await left('t_decks') === 0 && await left('deck_examples') === 0 && await left('t_units') === 1,
+ok(cleaned && await left('t_decks') === 0 && await left('deck_examples') === 0 && await left('t_deck_units') === 0 && await left('t_deck_unit_items') === 0 && await left('t_unit_items') === 0 && await left('t_units') === 1,
   `세트 바뀌면 지난 세트 정리: 덱 ${await left('t_decks')}, 보드 예시 ${await left('deck_examples')}, 챔피언(19.1만 남음) ${await left('t_units')}`);
 ok(await left('seen') === 2, `30일 지난 게임 기록 삭제: 남은 ${await left('seen')}개`);
 ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 않음');

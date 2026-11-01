@@ -25,7 +25,8 @@
     DIAMOND: '#5a7fe0', MASTER: '#a35bd6', GRANDMASTER: '#d0463c', CHALLENGER: '#e0aa3e'
   };
   const QUEUE_TYPES = { RANKED_TFT: '랭크', RANKED_TFT_DOUBLE_UP: '더블 업', RANKED_TFT_TURBO: '초고속 모드' };
-  const RARITY_COST = { 0: 1, 1: 2, 2: 3, 3: 3, 4: 4, 5: 4, 6: 5, 7: 5, 8: 6, 9: 6 };
+  // Riot 게임 기록의 rarity → 코스트 (세트 18 기준: 0~4가 1~5코스트). 챔피언 데이터의 코스트를 먼저 씀 (costOf)
+  const RARITY_COST = { 0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 6: 5 };
   const COST_VAR = c => 'var(--t' + Math.min(5, Math.max(1, c || 1)) + ')';
   const STYLE_BG = { 1: '#b88a6a', 2: '#b9c4cc', 3: '#e3b955', 4: 'linear-gradient(135deg,#9be7e0,#c7a6f2,#f5c58c)', 5: '#e3b955', 6: 'linear-gradient(135deg,#9be7e0,#c7a6f2,#f5c58c)' };
   const STAR_COLOR = { 1: '#b88a6a', 2: '#b9c4cc', 3: '#e3b955', 4: '#5bd0c4' };
@@ -85,7 +86,19 @@
     })();
     return ddPromise;
   }
+  // 챔피언 스킬·능력치 (tools/build-champions.mjs 로 만든 champions.json). 열쇠는 "TFT18_Amumu" → "amumu"
+  let champInfo = {}, champInfoPromise = null;
+  function loadChampInfo() {
+    if (!champInfoPromise) {
+      champInfoPromise = fetch((API || '') + '/champions.json').then(r => r.json())
+        .then(j => { champInfo = j.champions || {}; }).catch(() => {});
+    }
+    return champInfoPromise;
+  }
+  const champKey = id => String(id).replace(/^(DA|TFT\d*)_/, '').replace(/\d+/g, '').replace(/_(AD|AP|Base)$/, '').replace(/_/g, '').toLowerCase();
   const champ = id => lookup(dd.champs, id);
+  // 코스트: 챔피언 데이터 → 게임 기록의 rarity → Data Dragon 순서
+  const costOf = (id, rarity) => (champInfo[champKey(id)] || {}).cost || RARITY_COST[rarity] || champ(id).cost || 1;
   const item = id => lookup(dd.items, id);
   const trait = id => lookup(dd.traits, id);
   const augment = id => lookup(dd.augs, id);
@@ -309,15 +322,25 @@
     }).join('') + '</div>';
   }
   function unitCard(u) {
-    const info = champ(u.id), cost = RARITY_COST[u.rarity] || info.cost || 1;
+    const info = champ(u.id), cost = costOf(u.id, u.rarity);
     return '<div class="unit"><span class="stars" style="--sc:' + (STAR_COLOR[u.star] || 'var(--muted)') + '">' + '★'.repeat(u.star || 1) + '</span>' +
       img(info.img, 'u', info.name, '--cc:' + COST_VAR(cost)) +
       '<div class="items">' + u.items.map(it => { const x = item(it); return img(x.img, '', x.name); }).join('') + '</div></div>';
   }
   function miniUnits(units) {
     return '<div class="mini">' + units.map(u => {
-      const info = champ(u.id), cost = RARITY_COST[u.rarity] || info.cost || 1;
+      const info = champ(u.id), cost = costOf(u.id, u.rarity);
       return img(info.img, '', info.name + (u.star ? ' ' + u.star + '성' : ''), '--cc:' + COST_VAR(cost));
+    }).join('') + '</div>';
+  }
+  // 덱 순위 목록의 챔피언 그림: 마우스를 올리면 설명 카드, 럭스는 형태(요정 등)를 글자로 표시
+  function deckUnits(ids, traits) {
+    return '<div class="mini">' + ids.map(id => {
+      const info = champ(id), variant = unitVariant(id, traits);
+      const form = variant ? (champInfo[variant].traits || [])[0] : '';
+      return '<span class="mu" data-unit="' + esc(id) + '"' + (variant ? ' data-variant="' + esc(variant) + '"' : '') + '>' +
+        (info.img ? '<img src="' + esc(info.img) + '" alt="' + esc(info.name) + '" loading="lazy" decoding="async" style="--cc:' + COST_VAR(costOf(id)) + '"' + onErr(info.img) + '>' : '') +
+        (form ? '<em>' + esc(form) + '</em>' : '') + '</span>';
     }).join('') + '</div>';
   }
   function matchCard(m, puuid, i, region) {
@@ -348,7 +371,12 @@
     champs: { type: 'units', noun: '챔피언' },
     items: { type: 'items', noun: '아이템' },
   };
-  const MIN_GAMES = [10, 50, 100];
+  // 덱 순위 조건: [칸 이름, 화면 이름, 고를 값들, 값 표시, 이하(true)/이상(false)]
+  const DECK_CONDS = [
+    ['avg', '평균 등수', [3.5, 4, 4.5], x => x.toFixed(1) + '등 이하', true],
+    ['top4', '순방률', [0.5, 0.6, 0.7], x => Math.round(x * 100) + '% 이상', false],
+    ['win', '1등률', [0.1, 0.15, 0.2], x => Math.round(x * 100) + '% 이상', false],
+  ];
   // 덱 운영 방식: 최종 보드에 1·2·3코스트 3성이 자주 있으면 리롤덱, 아니면 최종 레벨로 8렙·9렙 덱
   const STYLE_LABEL = { r1: '1코 리롤', r2: '2코 리롤', r3: '3코 리롤', l7: '7렙', l8: '8렙', l9: '9렙' };
   function deckStyle(r) {
@@ -368,9 +396,8 @@
     : /Radiant/i.test(id) ? 'radiant' : /Artifact|Ornn/i.test(id) ? 'artifact' : /Emblem/i.test(id) ? 'emblem' : 'normal';
   const view = {};
   Object.keys(VIEWS).forEach(k => {
-    // 최소 판수 조건은 덱 순위에만 있음 (10/50/100판), 다른 순위는 판수로 거르지 않음
-    const min = k === 'decks' ? load('tft.min.decks', 10) : 0;
-    view[k] = { data: null, patch: '', sort: 'avg', min: MIN_GAMES.includes(min) || !min ? min : 10, q: '', cost: 0, cat: load('tft.itemcat', 'normal'), loading: false, open: new Set(), details: {} };
+    // cond: 덱 순위의 평균 등수·순방률·1등률 조건 (0이면 조건 없음)
+    view[k] = { data: null, patch: '', sort: 'avg', cond: { avg: 0, top4: 0, win: 0 }, q: '', cost: 0, cat: load('tft.itemcat', 'normal'), loading: false, open: new Set(), details: {} };
   });
 
   // 랭크 티어 필터 (모든 순위 페이지가 같은 값을 씀). 체크한 티어들의 게임을 합쳐서 보여 줌
@@ -459,7 +486,8 @@
       const asked = tiersKey();
       const [data] = await Promise.all([
         api('/api/stats?type=' + VIEWS[k].type + '&tiers=' + asked + (patch ? '&patch=' + encodeURIComponent(patch) : '')).then(d => Object.assign(d, { tierAsked: asked })),
-        loadDD()
+        loadDD(),
+        loadChampInfo() // 코스트·럭스 형태 표시에 필요
       ]);
       v.data = data;
       v.open = new Set();
@@ -493,7 +521,10 @@
       }
       return o;
     });
-    rows = rows.filter(r => r.games >= v.min);
+    if (k === 'decks') DECK_CONDS.forEach(([key, , , , atMost]) => {
+      const x = v.cond[key];
+      if (x) rows = rows.filter(r => atMost ? r[key] <= x : r[key] >= x);
+    });
     if (k === 'items') rows = rows.filter(r => { const c = itemCat(r.id); return c && (v.cat === 'all' || c === v.cat); });
     if (v.q) rows = rows.filter(r => r.name.toLowerCase().includes(v.q.toLowerCase()));
     if (k === 'champs' && v.cost) rows = rows.filter(r => r.cost === v.cost);
@@ -515,7 +546,9 @@
       '<div class="sv-bar">' +
         tierSelect(k) +
         '<select id="svp-' + k + '" aria-label="패치">' + d.patches.map(p => '<option value="' + esc(p.patch) + '"' + (p.patch === d.patch ? ' selected' : '') + '>패치 ' + esc(p.display || p.patch) + ' · ' + p.matches.toLocaleString() + '판</option>').join('') + '</select>' +
-        (k === 'decks' ? '<select id="svm-' + k + '" aria-label="최소 판수">' + MIN_GAMES.map(n => '<option value="' + n + '"' + (n === v.min ? ' selected' : '') + '>' + n + '판 이상</option>').join('') + '</select>' : '') +
+        (k === 'decks' ? DECK_CONDS.map(([key, label, opts, show]) =>
+          '<select data-cond="' + key + '" aria-label="' + label + '"><option value="0">' + label + ' 전체</option>' +
+          opts.map(x => '<option value="' + x + '"' + (x === v.cond[key] ? ' selected' : '') + '>' + label + ' ' + show(x) + '</option>').join('') + '</select>').join('') : '') +
         '<input type="search" id="svq-' + k + '" placeholder="' + VIEWS[k].noun + ' 이름 검색" value="' + esc(v.q) + '">' +
         '<span class="sv-info">' + region + ' ' + tierLabel() + ' · ' + d.matches.toLocaleString() + '게임 분석' + (d.updated ? ' · ' + ago(d.updated) + ' 업데이트' : '') + '</span>' +
       '</div>' +
@@ -531,7 +564,7 @@
 
     bindTierSelect(k);
     $('svp-' + k).addEventListener('change', e => showStats(k, e.target.value));
-    if (k === 'decks') $('svm-' + k).addEventListener('change', e => { v.min = Number(e.target.value); save('tft.min.' + k, v.min); renderTable(k); });
+    $('sv-' + k).querySelectorAll('[data-cond]').forEach(s => s.addEventListener('change', e => { v.cond[s.dataset.cond] = Number(e.target.value); renderTable(k); }));
     // 검색창은 그대로 두고 표만 다시 그려야 한글 입력(조합 중인 글자)이 깨지지 않음
     $('svq-' + k).addEventListener('input', e => { v.q = e.target.value; renderTable(k); });
     const pick = (attr, set) => box.querySelectorAll('[' + attr + ']').forEach(b => b.addEventListener('click', () => {
@@ -574,7 +607,7 @@
         (k === 'decks' ? '<td class="l">' + (r.style ? '<span class="style-tag ' + r.style + '">' + STYLE_LABEL[r.style] + '</span>' : '<span class="style-wait">집계 중</span>') + '</td>' : '') +
         '<td class="l">' + nameCell + '</td>' +
         // 구성(챔피언) 아래 줄에 켜진 시너지
-        (k === 'decks' ? '<td class="l">' + miniUnits(r.sample.slice(0, 10).map(id => ({ id, rarity: null }))) + traitChips(r.traits, 8) + '</td>' : '') +
+        (k === 'decks' ? '<td class="l"><div class="deck-comp">' + deckUnits(r.sample.slice(0, 10), r.traits) + traitChips(r.traits, 8) + '</div></td>' : '') +
         '<td class="' + avgCls + '"><b>' + r.avg.toFixed(2) + '</b></td><td>' + pct(r.top4) + '</td><td>' + pct(r.win) + '</td>' +
         (k === 'champs' ? '<td>' + pct(r.three) + '</td>' : '') +
         '<td>' + r.games.toLocaleString() + (k === 'decks' ? ' <span class="chev">' + (open ? '▴' : '▾') + '</span>' : '') + '</td></tr>';
@@ -629,7 +662,11 @@
     if (!v.details[id]) {
       tr.classList.add('loading');
       try {
-        v.details[id] = await api('/api/deck?patch=' + encodeURIComponent(v.data.patch) + '&tiers=' + v.data.tierAsked + '&id=' + encodeURIComponent(id));
+        // 배치 추정에 챔피언 사거리가 필요해서 챔피언 데이터도 같이 기다림
+        [v.details[id]] = await Promise.all([
+          api('/api/deck?patch=' + encodeURIComponent(v.data.patch) + '&tiers=' + v.data.tierAsked + '&id=' + encodeURIComponent(id)),
+          loadChampInfo(),
+        ]);
       } catch (e) {
         v.details[id] = { error: true };
       }
@@ -706,41 +743,143 @@
     }
     h += '</div>';
 
-    // 배치 보드: 1~2등 보드에 자주 나온 챔피언 순서로 골라서 놓음
-    const ex = d.examples || [];
-    if (ex.length) {
-      const count = {}, info = {};
-      ex.forEach(b => b.units.forEach(u => { count[u.id] = (count[u.id] || 0) + 1; info[u.id] = u; }));
-      const core = Object.keys(count).sort((a, b) => count[b] - count[a] || (info[b].rarity - info[a].rarity));
-      h += boardBlock(ex, core, count);
+    // 배치 보드 + 챔피언별 자세히: 이 덱의 모든 게임 통계가 있으면 그걸로, 아직 적으면 1~2등 보드 예시로
+    const ds = deckUnitStats(d);
+    loadChampInfo();
+    if (ds) {
+      ds.units = ds.units.map(u => ({ ...u, variant: unitVariant(u.id, traits) }));
+      const picks = ds.units.slice(0, Math.min(10, Math.max(7, Math.round(ds.level))));
+      h += boardBlock(picks, ds);
+      h += altList(ds, picks, d.examples || []);
     } else {
       h += '<div class="dd-block"><div class="hint">이 덱의 배치를 만들 게임을 모으는 중이에요.</div></div>';
     }
     return h + '</div>';
   }
 
+  // 챔피언마다 { id, rarity, games, place_sum, s2, s3, items: [{id, n, place_sum}] (이 덱에서 많이 든 5개) } 와 기준 판 수
+  function deckUnitStats(d) {
+    const total = d.hist.reduce((a, b) => a + b, 0);
+    const level = total ? d.level_sum / total : 8;
+    const units = d.units || [];
+    if (units.length && units[0].games >= 5) {
+      const games = Math.max(units[0].games, total);
+      return { units: withItemSource(units, d), games, level, from: '최근 ' + games.toLocaleString() + '판' };
+    }
+    const ex = d.examples || [];
+    if (!ex.length) return null;
+    const map = new Map();
+    ex.forEach(b => {
+      const seen = new Set();
+      b.units.forEach(u => {
+        if (seen.has(u.id)) return;
+        seen.add(u.id);
+        let s = map.get(u.id);
+        if (!s) map.set(u.id, s = { id: u.id, rarity: u.rarity, games: 0, place_sum: 0, s2: 0, s3: 0, itemCount: {} });
+        s.games++;
+        s.place_sum += b.placement;
+        if (u.star === 2) s.s2++;
+        if (u.star === 3) s.s3++;
+        // 1~2등 보드만 있어서 아이템별 평균 등수는 의미가 없으므로 횟수만 셈 (화면에는 "집계 중")
+        // 같은 아이템을 두 개 들어도 한 번만 셈 (사용률이 100%를 넘지 않게)
+        [...new Set(u.items)].forEach(it => {
+          const c = s.itemCount[it] || (s.itemCount[it] = { id: it, n: 0, place_sum: 0 });
+          c.n++;
+        });
+      });
+    });
+    const list = [...map.values()].map(s => ({ ...s,
+      items: Object.values(s.itemCount).sort((a, b) => b.n - a.n).slice(0, 5) }));
+    list.sort((a, b) => b.games - a.games || b.rarity - a.rarity);
+    return { units: withItemSource(list, d), games: ex.length, level: ex.reduce((a, b) => a + b.level, 0) / ex.length, from: '1~2등 보드 ' + ex.length + '개' };
+  }
+
+  // 추천 아이템: 이 덱에서 그 챔피언이 10판 이상 나왔으면 이 덱 기준,
+  // 아니면 (덱 판수가 적어 들쭉날쭉하므로) 챔피언 전체 게임 기준. itemGames = 사용률의 분모
+  const DECK_ITEM_MIN = 10;
+  function withItemSource(units, d) {
+    return units.map(u => {
+      const all = (d.unitItems || {})[u.id];
+      if (u.games < DECK_ITEM_MIN && all && all.games >= DECK_ITEM_MIN && all.items.length) {
+        return { ...u, items: all.items, itemGames: all.games, itemsFrom: 'all' };
+      }
+      return { ...u, itemGames: u.games, itemsFrom: 'deck' };
+    });
+  }
+
+  // 가장 많이 나온 별 (2성·3성이 절반 넘게 나오면 그 별)
+  const starOf = u => u.s3 * 2 >= u.games ? 3 : (u.s2 + u.s3) * 2 >= u.games ? 2 : 1;
+  const stars = n => '<span class="stars s' + n + '">' + '★'.repeat(n) + '</span>';
+  const rate = (n, total) => Math.round(n / Math.max(1, total) * 100) + '%';
+  // 그 아이템을 들었을 때 평균 등수 (등수 기록이 없으면 -)
+  const itemAvg = it => it.place_sum ? (it.place_sum / it.n).toFixed(2) : '-';
+
+  // 형태가 여러 개인 챔피언(럭스): 게임 기록에는 기본 럭스로만 나와서, 이 덱 시너지 중
+  // 럭스 형태의 특성(지옥불·나무정령·요정 …)과 이름이 같은 것 가운데 인원이 가장 많은 것으로 추정
+  function unitVariant(id, traits) {
+    const base = champKey(id), bi = champInfo[base];
+    if (!bi) return null;
+    const forms = Object.keys(champInfo).filter(k => k !== base && k.startsWith(base) && champInfo[k].name.startsWith(bi.name));
+    if (!forms.length) return null;
+    const active = (traits || []).map(t => ({ name: trait(t.id).name, n: t.n }));
+    const best = forms.map(k => ({ k, t: active.find(a => a.name === champInfo[k].traits[0]) }))
+      .filter(x => x.t).sort((a, b) => b.t.n - a.t.n)[0];
+    return best ? best.k : null;
+  }
+  const unitName = u => (u.variant && champInfo[u.variant] ? champInfo[u.variant].name : champ(u.id).name);
+
+  // 대체 챔피언이 누구 자리에 들어가는지:
+  // 1) 보드 예시에서 그 챔피언이 있을 때 자주 빠져 있던 배치 챔피언
+  // 2) 같으면 특성이 많이 겹치고, 같은 줄(근접/원거리)이고, 코스트가 가까운 챔피언
+  function replacedBy(a, picks, examples) {
+    const info = id => champInfo[champKey(id)] || {};
+    const ai = info(a.id), aCost = costOf(a.id, a.rarity);
+    const melee = x => (((x.stats || {}).range) || 1) <= 1;
+    const missing = {};
+    examples.filter(b => b.units.some(u => u.id === a.id)).forEach(b => {
+      picks.forEach(p => { if (!b.units.some(u => u.id === p.id)) missing[p.id] = (missing[p.id] || 0) + 1; });
+    });
+    const score = p => {
+      const pi = info(p.id);
+      const shared = (ai.traits || []).filter(t => (pi.traits || []).includes(t)).length;
+      return (missing[p.id] || 0) * 10 + shared * 3 + (melee(ai) === melee(pi) ? 2 : 0) - Math.abs(aCost - costOf(p.id, p.rarity));
+    };
+    return picks.slice().sort((x, y) => score(y) - score(x))[0];
+  }
+
+  // 대체 챔피언: 배치에는 없지만 이 덱에 들어가는 챔피언과, 그 챔피언이 대신하는 배치 챔피언
+  function altList(ds, picks, examples) {
+    const onBoard = new Set(picks.map(u => u.id));
+    const alt = ds.units.filter(u => !onBoard.has(u.id));
+    if (!alt.length) return '';
+    const chip = u => {
+      const c = champ(u.id), cost = costOf(u.id, u.rarity);
+      return '<span class="ut-champ alt-chip"' + tipAttrs(u, ds) + '>' + img(c.img, 'ut-img', c.name, 'border-color:' + COST_VAR(cost)) +
+        '<span>' + esc(unitName(u)) + '<small>' + cost + '코스트</small></span></span>';
+    };
+    return '<div class="dd-block dd-wide"><h3>대체 챔피언</h3><div class="alt-list">' + alt.map(u =>
+      '<div class="alt-row">' + chip(replacedBy(u, picks, examples)) + '<span class="alt-arrow">→</span>' + chip(u) + '</div>'
+    ).join('') + '</div><div class="hint">왼쪽 배치 챔피언 대신 오른쪽 챔피언을 넣기도 해요. ' + ds.from + ' 기준이고, 같이 나온 보드와 특성·코스트로 짝을 지었어요.</div></div>';
+  }
+
   /* ---------- 추정 배치 보드 ---------- */
-  // Riot 게임 기록에는 보드 위치가 없어서, 상위 보드에서 그 챔피언이 든 아이템으로 자리를 추정함:
-  // 탱커 아이템 위주면 앞줄, 딜러 아이템이면 뒷줄 구석부터, 아이템이 없으면 가운데 줄
-  const TANK_ITEMS = /Warmog|Bramble|Gargoyle|DragonsClaw|RedBuff|Redemption|FrozenHeart|SpectralGauntlet|NightHarvester|AdaptiveHelm|Crownguard|TitansResolve/i;
+  // Riot 게임 기록에는 보드 위치가 없어서, 챔피언 사거리(champions.json)로 줄을 정하고 든 아이템으로 순서를 정함:
+  // 근접(사거리 1)은 앞줄 (탱커 아이템을 많이 들수록 가운데 앞), 사거리 2~3은 가운데 줄,
+  // 원거리(4 이상)는 뒷줄 (딜러 아이템을 많이 들수록 구석). 사거리를 모르면 아이템으로만 판단
+  const TANK_ITEMS = /Warmog|Bramble|Gargoyle|DragonsClaw|Redemption|FrozenHeart|SpectralGauntlet|NightHarvester|AdaptiveHelm|Crownguard|TitansResolve|Evenshroud|SteadfastHeart/i;
   const FRONT_COLS = [3, 2, 4, 1, 5, 0, 6];
   const BACK_COLS = [0, 6, 1, 5, 2, 4, 3];
 
-  function estimateBoard(ex, core, count) {
-    const avgLevel = ex.reduce((a, b) => a + b.level, 0) / ex.length;
-    const picks = core.slice(0, Math.min(10, Math.max(7, Math.round(avgLevel))));
-    const units = picks.map(id => {
-      let tank = 0, carry = 0, star = 0, rarity = 0;
-      const items = {};
-      ex.forEach(b => b.units.filter(u => u.id === id).forEach(u => {
-        star = Math.max(star, u.star || 1);
-        rarity = u.rarity;
-        u.items.forEach(it => { items[it] = (items[it] || 0) + 1; if (TANK_ITEMS.test(it)) tank++; else carry++; });
-      }));
-      const n = count[id];
-      const role = tank / n >= 0.5 && tank >= carry ? 'front' : carry / n >= 1 ? 'back' : 'mid';
-      const topItems = Object.keys(items).sort((a, b) => items[b] - items[a]).slice(0, 3);
-      return { id, star, rarity, role, weight: role === 'front' ? tank : carry, items: topItems };
+  function estimateBoard(picks) {
+    const units = picks.map(u => {
+      // 판마다 든 탱커·딜러 아이템 수
+      let tank = 0, carry = 0;
+      u.items.forEach(it => { if (TANK_ITEMS.test(it.id)) tank += it.n; else carry += it.n; });
+      tank /= u.itemGames || u.games; carry /= u.itemGames || u.games;
+      const range = ((champInfo[champKey(u.id)] || {}).stats || {}).range;
+      const role = range ? (range <= 1 ? 'front' : range <= 3 ? 'mid' : 'back')
+        : tank >= 0.5 && tank >= carry ? 'front' : carry >= 1 ? 'back' : 'mid';
+      return { ...u, role, weight: role === 'back' ? carry : tank - carry / 2 };
     });
     const board = [[], [], [], []].map(() => Array(7).fill(null));
     const put = (u, rows, cols) => {
@@ -749,26 +888,94 @@
     const by = role => units.filter(u => u.role === role).sort((a, b) => b.weight - a.weight || b.rarity - a.rarity);
     by('front').forEach(u => put(u, [0, 1], FRONT_COLS));
     by('back').forEach(u => put(u, [3, 2], BACK_COLS));
-    by('mid').forEach(u => put(u, [1, 0, 2], FRONT_COLS));
+    by('mid').forEach(u => put(u, [1, 2, 0], FRONT_COLS));
     return board;
   }
 
-  function boardBlock(ex, core, count) {
-    const board = estimateBoard(ex, core, count);
+  function boardBlock(picks, ds) {
+    const board = estimateBoard(picks);
     let h = '<div class="dd-block"><h3>배치 <span class="tag-est">추정</span></h3><div class="board-label">▲ 앞줄 (적 쪽)</div><div class="board">';
     board.forEach((row, r) => {
       h += '<div class="hrow' + (r % 2 ? ' odd' : '') + '">' + row.map(u => {
-        if (!u) return '<div class="hex empty"></div>';
-        const c = champ(u.id), cost = RARITY_COST[u.rarity] || c.cost || 1;
-        return '<div class="hex-wrap"><div class="hex" style="--cc:' + COST_VAR(cost) + '" title="' + esc(c.name) + '">' +
+        if (!u) return '<div class="hex-wrap"><div class="hex empty"></div></div>';
+        const c = champ(u.id), cost = costOf(u.id, u.rarity);
+        // 칸 위: 별, 오른쪽 위: 등장률, 칸 아래: 아이템과 이름
+        return '<div class="hex-wrap"' + tipAttrs(u, ds) + '>' + stars(starOf(u)) +
+          '<div class="hex" style="--cc:' + COST_VAR(cost) + '">' +
           (c.img ? '<img src="' + esc(c.img) + '" alt="' + esc(c.name) + '" decoding="async"' + onErr(c.img) + '>' : '<span>' + esc(c.name.slice(0, 2)) + '</span>') + '</div>' +
-          '<div class="hex-items">' + u.items.map(it => { const x = item(it); return img(x.img, '', x.name); }).join('') + '</div></div>';
+          '<span class="hex-rate">' + rate(u.games, ds.games) + '</span>' +
+          '<div class="hex-items">' + u.items.slice(0, 3).map(it => { const x = item(it.id); return img(x.img, '', x.name); }).join('') + '</div>' +
+          '<div class="hex-name">' + esc(unitName(u).replace(/^(.+) \((.+)\)$/, '$2 $1')) + '</div></div>';
       }).join('') + '</div>';
     });
     h += '</div><div class="board-label">▼ 뒷줄</div>' +
-      '<div class="hint">Riot 게임 기록에는 보드 위치가 없어서, 1~2등 보드에서 든 아이템을 보고 탱커는 앞줄, 딜러는 뒷줄 구석에 놓은 추정 배치예요. 실제 배치와 다를 수 있어요.</div></div>';
+      '<div class="hint">Riot 게임 기록에는 보드 위치가 없어서, 근접 챔피언은 앞줄, 원거리 챔피언은 뒷줄에 놓고 아이템을 보고 탱커는 가운데 앞, 딜러는 구석에 놓은 추정 배치예요. 별은 가장 많이 나온 별 수, 숫자는 등장률이에요.</div></div>';
     return h;
   }
+
+  /* ---------- 챔피언 설명 카드 (마우스를 올리면) ---------- */
+  // 칸에 챔피언 id와 이 덱 통계(등장률, 별, 아이템 사용률)를 적어 두고, 카드에서 꺼내 씀
+  function tipAttrs(u, ds) {
+    return ' data-unit="' + esc(u.id) + '" data-rarity="' + u.rarity + '" data-rate="' + rate(u.games, ds.games) +
+      '" data-star="' + [u.games - u.s2 - u.s3, u.s2, u.s3].map(n => rate(n, u.games)).join(',') +
+      '" data-items="' + esc(u.items.map(it => it.id + ':' + rate(it.n, u.itemGames) + ':' + itemAvg(it)).join(',')) +
+      '" data-from="' + u.itemsFrom + '"' + (u.variant ? ' data-variant="' + esc(u.variant) + '"' : '') + ' tabindex="0"';
+  }
+
+  function champCard(el) {
+    const id = el.dataset.unit, c = champ(id), info = champInfo[el.dataset.variant || champKey(id)] || {};
+    const cost = costOf(id, el.dataset.rarity);
+    const s = info.stats || {}, ab = info.ability || {};
+    const desc = esc(ab.desc || '').replace(/\{\?\}/g, '<i class="q">?</i>').replace(/\n/g, '<br>');
+    const [s1, s2, s3] = (el.dataset.star || '').split(',');
+    const items = (el.dataset.items || '').split(',').filter(Boolean).map(x => {
+      const [iid, pct, avg] = x.split(':'), it = item(iid);
+      return '<span class="ct-item">' + img(it.img, '', it.name) + '<span>' + esc(it.name) + '</span><b>' + pct + '</b><i' + (avg === '-' ? ' class="wait">집계 중' : '>평균 ' + avg + '등') + '</i></span>';
+    }).join('');
+    const stat = (label, v) => v == null ? '' : '<span><em>' + label + '</em>' + v + '</span>';
+    return '<div class="ct-head">' + img(c.img, 'ct-img', c.name, 'border-color:' + COST_VAR(cost)) +
+        '<div><div class="ct-name">' + esc(info.name || c.name) + ' <span class="ct-cost" style="background:' + COST_VAR(cost) + '">' + cost + '코스트</span></div>' +
+        '<div class="ct-traits">' + (info.traits || []).map(esc).join(' · ') + '</div></div></div>' +
+      (info.stats ? '<div class="ct-stats">' + stat('체력', s.hp) + stat('공격력', s.ad) + stat('방어력', s.armor) + stat('마법 저항', s.mr) +
+        stat('공격 속도', s.as) + stat('사거리', s.range) + stat('마나', (s.startMana || 0) + '/' + s.mana) + '</div>' : '') +
+      (ab.name ? '<div class="ct-skill">' + (ab.icon ? img(ab.icon, 'ct-skill-img', ab.name) : '') + '<b>' + esc(ab.name) + '</b></div><div class="ct-desc">' + desc + '</div>' : '') +
+      // 덱 목록의 그림에는 덱 통계가 없어서 챔피언 정보만 보여 줌
+      (el.dataset.rate == null ? '<div class="ct-note">덱을 누르면 이 덱에서의 등장률과 추천 아이템을 볼 수 있어요.</div>' :
+        '<div class="ct-sec">이 덱에서 <span>등장률 ' + esc(el.dataset.rate) + ' · 1성 ' + s1 + ' · 2성 ' + s2 + ' · 3성 ' + s3 + '</span></div>' +
+        '<div class="ct-sec">추천 아이템 <span>(' + (el.dataset.from === 'all' ? '챔피언 전체 게임' : '이 덱') + ' 기준 사용률 · 들었을 때 평균 등수)</span></div>' +
+        (items ? '<div class="ct-items">' + items + '</div>' : '<div class="ct-note">아직 이 챔피언의 아이템 기록이 모이지 않았어요.</div>')) +
+      (/\{\?\}/.test(ab.desc || '') ? '<div class="ct-note">? 표시는 Riot 공개 데이터에 수치가 없어서 비워 둔 곳이에요.</div>' : '');
+  }
+
+  let tipEl = null, tipFor = null;
+  function showTip(el) {
+    if (tipFor === el) return;
+    tipFor = el;
+    if (!tipEl) { tipEl = document.createElement('div'); tipEl.className = 'champ-tip'; document.body.appendChild(tipEl); }
+    const draw = () => {
+      if (tipFor !== el) return;
+      tipEl.innerHTML = champCard(el);
+      tipEl.style.display = 'block';
+      // 칸 오른쪽에 띄우고, 화면 밖으로 나가면 왼쪽이나 위로 옮김
+      const r = el.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+      let x = r.right + 10, y = r.top + r.height / 2 - h / 2;
+      if (x + w > window.innerWidth - 8) x = r.left - w - 10;
+      if (x < 8) x = Math.max(8, Math.min(window.innerWidth - w - 8, r.left));
+      y = Math.max(8, Math.min(window.innerHeight - h - 8, y));
+      tipEl.style.left = x + 'px';
+      tipEl.style.top = y + 'px';
+    };
+    draw();
+    loadChampInfo().then(draw);
+  }
+  function hideTip() { tipFor = null; if (tipEl) tipEl.style.display = 'none'; }
+  document.addEventListener('mouseover', e => {
+    const el = e.target.closest && e.target.closest('[data-unit]');
+    if (el) showTip(el); else if (tipFor) hideTip();
+  });
+  document.addEventListener('focusin', e => { const el = e.target.closest && e.target.closest('[data-unit]'); if (el) showTip(el); });
+  document.addEventListener('focusout', hideTip);
+  window.addEventListener('scroll', hideTip, { passive: true });
 
   /* ---------- 증강 도감 ---------- */
   // Riot 게임 기록에는 증강이 없어서 순위 대신 현재 세트 증강 목록을 실버 → 골드 → 프리즘 순서로 보여 줌.
@@ -839,4 +1046,5 @@
     }
   };
   loadDD();
+  loadChampInfo();
 })();

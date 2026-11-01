@@ -246,6 +246,13 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 /* 덱 운영 방식 표시 (리롤·레벨) */
 /* 덱 시너지: 목록은 아이콘 + 숫자, 상세는 이름까지 */
 .tchips { display: flex; flex-wrap: wrap; gap: 3px 6px; margin-top: 5px; }
+/* 덱 순위: 챔피언 그림을 시너지 줄 길이에 맞게 크게 (그림 줄이 시너지 줄 너비를 꽉 채움) */
+.deck-comp { display: inline-flex; flex-direction: column; max-width: 520px; }
+.deck-comp .mini { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 46px); gap: 4px; }
+.deck-comp .mini .mu { position: relative; display: block; cursor: help; }
+.deck-comp .mini img { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 7px; border-width: 2px; }
+.deck-comp .mini em { position: absolute; left: 50%; bottom: -5px; transform: translateX(-50%); max-width: calc(100% + 10px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; border-radius: 4px; background: rgba(15, 20, 30, 0.85); color: #fff; font-style: normal; font-size: 9.5px; line-height: 14px; }
+.deck-comp .tchips { margin-top: 7px; }
 .tchip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 1px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); box-shadow: inset 3px 0 0 var(--tb); font-family: var(--body); font-size: 12px; white-space: nowrap; }
 .tchip .trait { width: 20px; height: 20px; border-radius: 999px; }
 .tchip .trait img { width: 14px; height: 14px; }
@@ -320,15 +327,62 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .core-u small { font-family: var(--mono); color: var(--muted); }
 .tag-est { font-family: var(--body); font-size: 11px; font-weight: 700; color: var(--warn); border: 1px solid currentColor; border-radius: 999px; padding: 1px 7px; vertical-align: middle; }
 .board { --hw: clamp(36px, 6vw, 58px); display: flex; flex-direction: column; gap: 0; width: max-content; max-width: 100%; padding: 6px 0 4px; }
-.hrow { display: flex; gap: 4px; margin-bottom: calc(var(--hw) * -0.16); }
+.hrow { display: flex; gap: 4px; margin-bottom: 4px; }
 .hrow.odd { margin-left: calc(var(--hw) / 2 + 2px); }
 .hex-wrap { width: var(--hw); display: flex; flex-direction: column; align-items: center; position: relative; }
 .hex, .hex.empty { width: var(--hw); height: calc(var(--hw) * 1.1547); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
 .hex.empty { background: var(--line); opacity: 0.6; }
 .hex { background: var(--cc); display: grid; place-items: center; }
 .hex img, .hex span { width: calc(100% - 6px); height: calc(100% - 6px); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); object-fit: cover; background: var(--panel); display: grid; place-items: center; font-size: 11px; }
-.hex-items { position: absolute; bottom: 2px; display: flex; gap: 1px; }
+.hex-items { position: absolute; top: calc(var(--hw) * 1.1547 - var(--hw) * 0.28 - 2px); display: flex; gap: 1px; }
 .hex-items img { width: calc(var(--hw) * 0.28); height: calc(var(--hw) * 0.28); border-radius: 3px; border: 1px solid var(--panel); }
+.hex-name { width: calc(var(--hw) + 16px); margin-top: 2px; font-size: 10px; line-height: 12px; height: 12px; text-align: center; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hex-wrap:has(.hex.empty)::after { content: ''; height: 14px; }
+.stars { position: absolute; top: -3px; z-index: 1; font-size: 10px; line-height: 1; letter-spacing: -1px; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+.stars.s1 { color: #b9c2cc; } .stars.s2 { color: #e8c15a; } .stars.s3 { color: #ff9be5; }
+.hex-rate { position: absolute; top: calc(var(--hw) * 0.12); right: -4px; z-index: 1; font-family: var(--mono); font-size: 9px; line-height: 1; padding: 2px 3px; border-radius: 4px; background: rgba(15, 20, 30, 0.82); color: #fff; }
+.hex-wrap[data-unit], .ut-champ[data-unit] { cursor: help; outline: none; }
+.champ-tip { position: fixed; z-index: 50; display: none; width: 340px; max-width: calc(100vw - 16px); padding: 12px 14px; border-radius: 10px; background: #141a26; color: #e8ecf2; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); font-size: 12.5px; line-height: 1.5; pointer-events: none; }
+.champ-tip .ct-head { display: flex; gap: 10px; align-items: center; }
+.champ-tip .ct-img { width: 44px; height: 44px; border-radius: 8px; border: 2px solid; object-fit: cover; }
+.champ-tip .ct-name { font-size: 15px; font-weight: 700; }
+.champ-tip .ct-cost { font-size: 10px; font-weight: 700; color: #fff; padding: 1px 6px; border-radius: 999px; vertical-align: 2px; }
+.champ-tip .ct-traits { color: #aab4c3; font-size: 12px; }
+.champ-tip .ct-stats { display: grid; grid-template-columns: repeat(4, auto); gap: 2px 10px; margin-top: 10px; padding: 7px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.06); font-family: var(--mono); font-size: 11.5px; }
+.champ-tip .ct-stats em { display: block; font-style: normal; font-family: var(--body); font-size: 10px; color: #8d98a8; }
+.champ-tip .ct-skill { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 13px; color: #f1c96b; }
+.champ-tip .ct-skill-img { width: 22px; height: 22px; border-radius: 4px; }
+.champ-tip .ct-desc { margin-top: 4px; color: #d5dbe4; }
+.champ-tip .q { font-style: normal; font-family: var(--mono); font-size: 10px; padding: 0 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); color: #aab4c3; }
+.champ-tip .ct-sec { margin-top: 10px; font-weight: 700; font-size: 12px; color: #fff; }
+.champ-tip .ct-sec span { font-weight: 400; color: #aab4c3; }
+.champ-tip .ct-items { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.champ-tip .ct-item { display: flex; align-items: center; gap: 7px; }
+.champ-tip .ct-item img { width: 22px; height: 22px; border-radius: 4px; }
+.champ-tip .ct-item b { margin-left: auto; font-family: var(--mono); font-weight: 400; color: #aab4c3; }
+.champ-tip .ct-item i { width: 78px; text-align: right; font-style: normal; font-family: var(--mono); color: #f1c96b; }
+.champ-tip .ct-item i.wait { font-family: var(--body); font-size: 11px; color: #8d98a8; }
+.champ-tip .ct-note { margin-top: 8px; font-size: 10.5px; color: #8d98a8; }
+.dd-wide { grid-column: 1 / -1; align-items: stretch; }
+.dd-wide h3 { text-align: center; }
+.ut-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ut-table th { font-size: 12px; font-weight: 600; color: var(--muted); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ut-table td { padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ut-table td.num, .ut-table th:nth-child(n+2):nth-child(-n+5) { text-align: right; font-family: var(--mono); }
+.ut-champ { display: inline-flex; align-items: center; gap: 8px; }
+.ut-img { width: 30px; height: 30px; border-radius: 6px; border: 2px solid; object-fit: cover; }
+.ut-items { display: inline-flex; gap: 10px; }
+.ut-items > span { display: inline-flex; align-items: center; gap: 3px; }
+.ut-items img { width: 24px; height: 24px; border-radius: 4px; }
+.ut-items small { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.alt-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; }
+.alt-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); }
+.alt-row .alt-chip { flex: 1; min-width: 0; }
+.alt-row .alt-chip:first-child { opacity: 0.75; }
+.alt-chip > span { display: flex; flex-direction: column; line-height: 1.25; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.alt-chip small { font-family: var(--body); font-weight: 400; font-size: 11px; color: var(--muted); }
+.alt-arrow { font-size: 18px; color: var(--muted); }
+.ut-items .ut-src { align-self: center; font-family: var(--body); font-size: 10px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); }
 .board-label { font-size: 11px; color: var(--muted); margin: 4px 0; }
 .examples { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 .ex { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--pc); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -433,7 +487,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="app.js?v=20261101-35"></script>
+<script src="app.js?v=20261101-46"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
