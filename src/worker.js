@@ -693,7 +693,8 @@ async function cleanup(env, now) {
 // 1) 지금 패치 게임이 CURRENT_GOAL판이 될 때까지는 지금 패치만
 // 2) 그다음 지난 패치를 최신부터 낮은 순서로 (18.5b → 18.5 → 18.4b …) 하나씩 backfillTarget까지
 // 3) 다 채웠으면 다시 지금 패치
-const CURRENT_GOAL = 10000;
+// 목표가 Infinity면 지난 패치로 넘어가지 않고 지금 패치 게임을 계속 모음 (지금 설정)
+const CURRENT_GOAL = Infinity;
 async function collectRange(env) {
   const curSet = Number(await getMeta(env, 'tft_set')) || 0;
   const have = Object.fromEntries((await env.DB.prepare('SELECT patch, SUM(matches) AS matches FROM t_patches GROUP BY patch').all()).results.map(p => [p.patch, Number(p.matches)]));

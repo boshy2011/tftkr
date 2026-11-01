@@ -143,13 +143,13 @@ ok(dropped && goldLeft === 0 && playersLeft === 'high' && unitsAfter === Number(
   `하위 티어 기록 삭제: 골드 통계 ${goldLeft}개, 남은 플레이어 ${playersLeft}`);
 await pgl.query("DELETE FROM players");
 
-// 수집 기간: 지금 패치(18.5c)가 목표보다 적으면 18.5c만, 다 차면 바로 아래 패치(18.5b)부터
+// 수집 기간: 지금 패치(18.5c)만 계속 (목표 없음)
 await w.setMeta(env, 'tft_set', 18).run();
 const r1 = await w.collectRange(env);
 ok(r1.includes('startTime=' + Date.parse('2026-10-28T06:00:00+09:00') / 1000) && !r1.includes('endTime'), `지금 패치만 모음: ${r1}`);
 await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('18.5c', 'GOLD', 20000, 0)");
 const r2 = await w.collectRange(env);
-ok(r2.includes('startTime=' + Date.parse('2026-10-23T06:00:00+09:00') / 1000) && r2.includes('endTime=' + Date.parse('2026-10-28T06:00:00+09:00') / 1000), `다 차면 18.5b부터: ${r2}`);
+ok(r2 === r1, `많이 모여도 지난 패치로 넘어가지 않고 지금 패치만: ${r2}`);
 await pgl.query("DELETE FROM t_patches WHERE tier = 'GOLD'");
 
 // 정리: 세트 19가 시작됐다고 치고, 오래된 게임 목록과 세트 18 통계가 지워지는지
