@@ -68,11 +68,12 @@ function postgres(url) {
         const c = await connect();
         await c.query('BEGIN');
         try {
-          // 여러 문장을 ; 로 이어서 약 200KB씩 한 번에 보냄 (문장마다 왕복하지 않게)
+          // 여러 문장을 ; 로 이어서 약 30KB씩 한 번에 보냄 (문장마다 왕복하지 않게).
+          // 한 번에 너무 많이 보내면 Supabase 연결이 끊김 (200KB에서 확인)
           let chunk = '';
           for (const s of list) {
             const text = inlineParams(s.sql, s.params);
-            if (chunk && chunk.length + text.length > 200000) { await c.query(chunk); chunk = ''; }
+            if (chunk && chunk.length + text.length > 30000) { await c.query(chunk); chunk = ''; }
             chunk += (chunk ? ';\n' : '') + text;
           }
           if (chunk) await c.query(chunk);
