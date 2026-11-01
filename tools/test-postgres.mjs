@@ -101,6 +101,26 @@ await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n
 const em = await read(await w.emblems(new URL('https://x/api/emblems?tiers=DIAMOND'), env));
 ok(em.emblems.length === 1 && em.emblems[0].uses === 3 && em.decks[d0.id] && em.decks[d0.id].games === 16, `상징 추천: ${JSON.stringify(em.emblems.map(e => [e.id, e.uses, e.decks.length]))}`);
 
+// 덱 묶기: 핵심 챔피언이 같은 덱은 하나로(판수 많은 덱 이름), 다른 덱은 따로
+// (서버 메모리에 60초 남는 묶음과 겹치지 않게 다른 티어 조합으로 봄)
+const addDeck = async (id, games, units) => {
+  await pgl.query("INSERT INTO t_decks (patch, tier, id, games, place_sum, top4, wins, lv8) VALUES ('18.5c', 'MASTER', $1, $2, $3, $2, 0, $2)", [id, games, games * 3]);
+  for (const u of units) await pgl.query("INSERT INTO t_deck_units (patch, tier, deck, unit, games, place_sum, top4) VALUES ('18.5c', 'MASTER', $1, $2, $3, $4, $3)", [id, u, games, games * 3]);
+};
+await addDeck(d0.id, 4, ['TFT18_Sett', 'TFT18_Ahri']);
+await addDeck('TFT18_Invoker|TFT18_Ahri', 10, ['TFT18_Sett', 'TFT18_Ahri']);
+await addDeck('TFT18_Rogue|TFT18_Zed', 5, ['TFT18_Zed', 'TFT18_Kayn']);
+await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) VALUES ('18.5c', 'MASTER', 'TFT18_Invoker|TFT18_Ahri', 'TFT18_Ahri', 'TFT18_Item_BrawlerEmblem', 8, 24)");
+const g = await read(await w.stats(new URL('https://x/api/stats?type=decks&tiers=DIAMOND,MASTER'), env));
+const merged = g.rows.find(r => r.id === d0.id);
+ok(g.rows.length === 2 && merged && merged.games === 30 && merged.ids.length === 2 && merged.lv8 === 12 + 4 + 10,
+  `비슷한 덱 묶기: ${JSON.stringify(g.rows.map(r => [r.id, r.games, r.ids]))}`);
+const em0 = merged.emblems[0];
+ok(merged.emblems.length === 1 && em0.id === 'TFT18_Item_BrawlerEmblem' && em0.rate === 0.37 && em0.holder === 'TFT18_Ahri' && em0.holderRate === 0.73,
+  `덱에서 자주 쓴 상징과 든 챔피언: ${JSON.stringify(merged.emblems)}`);
+const gd = await read(await w.deck(new URL(`https://x/api/deck?patch=18.5c&tiers=DIAMOND,MASTER&id=${encodeURIComponent(d0.id)}`), env));
+ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.games === 30 && gd.units.find(u => u.id === 'TFT18_Sett').games === 30, `묶은 덱 상세는 합쳐서, 3성 챔피언: games=${gd.games} ${JSON.stringify(merged.stars3)}`);
+
 // 값을 SQL에 적어 넣을 때 따옴표·역슬래시·SQL 같은 글자가 그대로 값으로만 들어가는지
 const tricky = "it's \\ '); DROP TABLE meta; --";
 const back = await db.prepare('SELECT CAST(? AS TEXT) AS v, CAST(? AS INTEGER) AS n').bind(tricky, 42).first();

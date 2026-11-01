@@ -33,7 +33,7 @@ export default {
     if (hit) return jsonText(hit, 120);
     // 첫 화면 순위는 수집이 10분마다 KV에 만들어 둔 것을 바로 돌려줌
     if (env.SNAP && SNAP_PATHS.includes(url.pathname + url.search)) {
-      const snap = await env.SNAP.get(url.pathname + url.search, { cacheTtl: 300 }); // 각 지역 서버에 5분간 보관
+      const snap = await env.SNAP.get(SNAP_KEY + url.pathname + url.search, { cacheTtl: 300 }); // 각 지역 서버에 5분간 보관
       if (snap) { memPut(url.pathname + url.search, snap); return jsonText(snap, 120); }
     }
     let db;
@@ -352,17 +352,111 @@ async function stats(url, env) {
   const tier = tiers[tiers.length - 1];
   const patch = url.searchParams.get('patch') || (patches[0] && patches[0].patch);
   if (!patch) return json({ patch: null, tier, patches: [], matches: 0, rows: [] });
-  const rows = (await env.DB
-    .prepare(`SELECT id, SUM(games) AS games, SUM(place_sum) AS place_sum, SUM(top4) AS top4, SUM(wins) AS wins${t.extra}
-      FROM ${t.table} WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY id HAVING SUM(games) >= 3 ORDER BY games DESC LIMIT 500`)
-    .bind(patch, ...tiers).all()).results;
-  if (t.table === 't_decks') await fillDeckTraits(env, patch, rows);
   const info = patches.find(p => p.patch === patch) || {};
+  const rows = t.table === 't_decks'
+    ? (await deckGroups(env, patch, tiers, info.matches || 0)).rows
+    : (await statRows(env, t, patch, tiers));
   // 티어 고르는 목록에 보여 줄, 이 패치의 티어별 게임 수
   const tierCounts = Object.fromEntries((await env.DB
     .prepare('SELECT tier, SUM(matches) AS n FROM t_patches WHERE patch = ? GROUP BY tier')
     .bind(patch).all()).results.map(r => [r.tier, r.n]));
   return json({ patch, tier, tierCounts, patches, matches: info.matches || 0, updated: info.updated || null, region: env.STATS_REGION || 'kr', rows }, 200, 120);
+}
+
+async function statRows(env, t, patch, tiers) {
+  return (await env.DB
+    .prepare(`SELECT id, SUM(games) AS games, SUM(place_sum) AS place_sum, SUM(top4) AS top4, SUM(wins) AS wins${t.extra}
+      FROM ${t.table} WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY id HAVING SUM(games) >= 3 ORDER BY games DESC LIMIT 500`)
+    .bind(patch, ...tiers).all()).results;
+}
+
+/* ---------- 덱 묶기 ---------- */
+
+// 덱은 "가장 많이 쌓은 시너지 + 메인 캐리"로 모으는데, 같은 덱도 시너지 수나 아이템 든 챔피언이
+// 조금만 달라지면 따로 세어져서 500개 넘게 갈림. 화면에는 핵심 챔피언이 비슷한 덱끼리 하나로 묶고
+// (이름은 판수가 가장 많은 덱 것), 아주 적게 나온 덱은 뺌 → 롤체지지·메타TFT처럼 25개 안팎
+const GROUP_TOP = 150;   // 판수 상위 150개 덱만 묶음 (그 아래는 덱마다 전체의 0.1%도 안 됨)
+const CORE_RATE = 0.5;   // 핵심 챔피언: 그 덱 판의 절반 이상에 들어간 챔피언
+const SAME_DECK = 0.65;  // 두 덱의 핵심 챔피언이 65% 이상 겹치면 같은 덱
+const MIN_SHARE = 0.007; // 전체 보드(게임 수 × 8)의 0.7%보다 적게 나온 덱은 목록에서 뺌 (25개 안팎)
+const STAR3_RATE = 0.5;  // 덱 판의 절반 이상에서 3성이면 "3성 챔피언"
+const EMBLEM_RATE = 0.25; // 덱 판의 25% 이상에서 쓴 상징이면 "상징 덱"으로 표시
+const DECK_SUM_COLS = ['games', 'place_sum', 'top4', 'wins', ...['lv7', 'lv8', 'lv9', 'lv10', 's1', 's2', 's3']];
+
+// 결과: rows = 묶은 덱 (판수 많은 순, 각 줄의 ids = 묶인 원래 덱들), of = 원래 덱 → 묶은 덱 이름
+async function deckGroups(env, patch, tiers, matches) {
+  const key = `groups:${patch}:${tiers.join(',')}`;
+  const hit = memGet(key);
+  if (hit) return hit;
+  const all = await statRows(env, STAT_TABLES.decks, patch, tiers);
+  await fillDeckTraits(env, patch, all);
+  const top = all.slice(0, GROUP_TOP);
+  const core = new Map(top.map(r => [r.id, new Set()]));
+  const deckUnits = top.length ? (await env.DB
+    .prepare(`SELECT deck, unit, SUM(games) AS games, SUM(s3) AS s3 FROM t_deck_units
+      WHERE patch = ? AND tier IN (${inList(tiers)}) AND deck IN (${inList(top.map(r => r.id))}) GROUP BY deck, unit`)
+    .bind(patch, ...tiers, ...top.map(r => r.id)).all()).results : [];
+  const games = new Map(top.map(r => [r.id, r.games]));
+  deckUnits.forEach(u => { if (u.games >= games.get(u.deck) * CORE_RATE) core.get(u.deck).add(u.unit); });
+  // 판수 많은 덱부터: 앞서 만든 묶음 중 핵심 챔피언이 가장 많이 겹치는 곳에 넣고, 없으면 새 묶음
+  const groups = [], groupOf = new Map();
+  for (const r of top) {
+    const c = core.get(r.id);
+    let best = null, bestSim = 0;
+    for (const g of groups) {
+      const inter = [...c].filter(u => g.core.has(u)).length;
+      const sim = inter / (c.size + g.core.size - inter || 1);
+      if (sim > bestSim) { bestSim = sim; best = g; }
+    }
+    if (best && bestSim >= SAME_DECK) {
+      DECK_SUM_COLS.forEach(k => { best.row[k] = (best.row[k] || 0) + (r[k] || 0); });
+      best.row.ids.push(r.id);
+      groupOf.set(r.id, best);
+    } else {
+      const g = { core: c, row: { ...r, ids: [r.id] }, s3: new Map() };
+      groups.push(g);
+      groupOf.set(r.id, g);
+    }
+  }
+  // 덱 판의 절반 이상에서 3성이었던 챔피언 (리롤덱이면 화면에 ★★★로 표시)
+  deckUnits.forEach(u => { const g = groupOf.get(u.deck); g.s3.set(u.unit, (g.s3.get(u.unit) || 0) + (u.s3 || 0)); });
+  // 덱에서 쓴 상징: 상징마다 든 판 수와, 챔피언별로 누가 들었는지
+  const emblemRows = top.length ? (await env.DB
+    .prepare(`SELECT deck, unit, item, SUM(n) AS n FROM t_deck_unit_items
+      WHERE patch = ? AND tier IN (${inList(tiers)}) AND item LIKE '%Emblem%' AND deck IN (${inList(top.map(r => r.id))}) GROUP BY deck, unit, item`)
+    .bind(patch, ...tiers, ...top.map(r => r.id)).all()).results : [];
+  emblemRows.forEach(e => {
+    const g = groupOf.get(e.deck);
+    const m = g.em || (g.em = new Map());
+    const x = m.get(e.item) || { n: 0, by: new Map() };
+    x.n += e.n;
+    x.by.set(e.unit, (x.by.get(e.unit) || 0) + e.n);
+    m.set(e.item, x);
+  });
+  const rate = (n, of) => Math.round(n / of * 100) / 100;
+  groups.forEach(g => {
+    g.row.stars3 = [...g.s3].filter(([, n]) => n >= g.row.games * STAR3_RATE).sort((a, b) => b[1] - a[1])
+      .map(([id, n]) => ({ id, rate: rate(n, g.row.games) }));
+    // 덱 판의 25% 이상에서 쓴 상징 (많이 쓴 순 2개): 상징, 쓴 비율, 가장 많이 든 챔피언과 그 비율
+    g.row.emblems = [...(g.em || [])].filter(([, x]) => x.n >= g.row.games * EMBLEM_RATE).sort((a, b) => b[1].n - a[1].n).slice(0, 2)
+      .map(([id, x]) => {
+        const [unit, n] = [...x.by].sort((a, b) => b[1] - a[1])[0];
+        return { id, rate: rate(x.n, g.row.games), holder: unit, holderRate: rate(n, x.n) };
+      });
+  });
+  const min = Math.max(3, matches * 8 * MIN_SHARE);
+  const rows = groups.map(g => g.row).filter(r => r.games >= min).sort((a, b) => b.games - a.games);
+  const of = {};
+  rows.forEach(r => r.ids.forEach(id => { of[id] = r.id; }));
+  const out = { rows, of };
+  memPut(key, out);
+  return out;
+}
+
+// 이 패치·티어의 전체 게임 수 (덱 묶기에서 "아주 적게 나온 덱" 기준)
+async function patchMatches(env, patch, tiers) {
+  const r = await env.DB.prepare(`SELECT SUM(matches) AS n FROM t_patches WHERE patch = ? AND tier IN (${inList(tiers)})`).bind(patch, ...tiers).first();
+  return (r && r.n) || 0;
 }
 
 // 시너지를 저장하기 전에 모인 덱은 비어 있어서, 그 덱의 1~2등 보드 예시에서 시너지를 가져와 채움
@@ -395,34 +489,35 @@ async function emblems(url, env) {
     .prepare(`SELECT item, deck, unit, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_unit_items
       WHERE patch = ? AND tier IN (${inList(tiers)}) AND item LIKE '%Emblem%' GROUP BY item, deck, unit`)
     .bind(patch, ...tiers).all()).results;
+  // 덱 순위와 같은 묶음으로 셈 (목록에 없는 아주 적게 나온 덱은 뺌)
+  const groups = await deckGroups(env, patch, tiers, await patchMatches(env, patch, tiers));
   // 상징 → 덱 → 그 상징을 든 챔피언(holders: 든 판 수·그때 등수 합, 많이 든 순 3명)
   const byItem = new Map();
   for (const r of rows) {
+    const deckId = groups.of[r.deck];
+    if (!deckId) continue;
     const e = byItem.get(r.item) || { id: r.item, uses: 0, decks: [], byDeck: new Map() };
     e.uses += r.n;
-    let d = e.byDeck.get(r.deck);
-    if (!d) { d = { deck: r.deck, n: 0, place_sum: 0, holders: [] }; e.byDeck.set(r.deck, d); e.decks.push(d); }
+    let d = e.byDeck.get(deckId);
+    if (!d) { d = { deck: deckId, n: 0, place_sum: 0, holders: new Map() }; e.byDeck.set(deckId, d); e.decks.push(d); }
     d.n += r.n;
     d.place_sum += r.place_sum;
-    d.holders.push({ unit: r.unit, n: r.n, place_sum: r.place_sum });
+    const h = d.holders.get(r.unit) || { unit: r.unit, n: 0, place_sum: 0 };
+    h.n += r.n;
+    h.place_sum += r.place_sum;
+    d.holders.set(r.unit, h);
     byItem.set(r.item, e);
   }
   for (const e of byItem.values()) {
     delete e.byDeck;
-    e.decks.forEach(d => { d.holders = d.holders.sort((a, b) => b.n - a.n).slice(0, 3); });
+    e.decks.forEach(d => { d.holders = [...d.holders.values()].sort((a, b) => b.n - a.n).slice(0, 3); });
   }
   // 상징마다 많이 든 덱 40개까지 (여러 상징을 같이 고르면 겹치는 덱을 찾으므로 넉넉히)
   const list = [...byItem.values()].sort((a, b) => b.uses - a.uses);
   list.forEach(e => { e.decks = e.decks.sort((a, b) => b.n - a.n).slice(0, 40); });
-  const ids = [...new Set(list.flatMap(e => e.decks.map(d => d.deck)))];
+  const used = new Set(list.flatMap(e => e.decks.map(d => d.deck)));
   const decks = {};
-  for (let i = 0; i < ids.length; i += 400) {
-    const part = ids.slice(i, i + 400);
-    (await env.DB
-      .prepare(`SELECT id, SUM(games) AS games, SUM(place_sum) AS place_sum, SUM(top4) AS top4, SUM(wins) AS wins, MAX(sample) AS sample, MAX(traits) AS traits, ${OPS_SUM}
-        FROM t_decks WHERE patch = ? AND tier IN (${inList(tiers)}) AND id IN (${inList(part)}) GROUP BY id`)
-      .bind(patch, ...tiers, ...part).all()).results.forEach(d => { decks[d.id] = d; });
-  }
+  groups.rows.forEach(r => { if (used.has(r.id)) decks[r.id] = r; });
   return json({ patch, emblems: list, decks }, 200, 120);
 }
 
@@ -472,24 +567,29 @@ async function deck(url, env) {
   const id = url.searchParams.get('id');
   if (!patch || !id) throw httpError(400, 'bad_query');
   const tiers = tiersFrom(url);
+  // 덱 순위에서 하나로 묶은 덱이면 묶인 덱들을 모두 합쳐서 보여 줌
+  const group = (await deckGroups(env, patch, tiers, await patchMatches(env, patch, tiers))).rows.find(r => r.id === id);
+  const deckIds = group ? group.ids : [id];
   const row = await env.DB
     .prepare(`SELECT SUM(games) AS games, SUM(place_sum) AS place_sum, SUM(top4) AS top4, SUM(wins) AS wins, MAX(sample) AS sample, MAX(traits) AS traits, SUM(level_sum) AS level_sum,
       SUM(p1) AS p1, SUM(p2) AS p2, SUM(p3) AS p3, SUM(p4) AS p4, SUM(p5) AS p5, SUM(p6) AS p6, SUM(p7) AS p7, SUM(p8) AS p8, ${OPS_SUM}
-      FROM t_decks WHERE patch = ? AND id = ? AND tier IN (${inList(tiers)})`)
-    .bind(patch, id, ...tiers).first();
+      FROM t_decks WHERE patch = ? AND id IN (${inList(deckIds)}) AND tier IN (${inList(tiers)})`)
+    .bind(patch, ...deckIds, ...tiers).first();
   if (!row || !row.games) throw httpError(404, 'not_found');
+  // 이름·시너지는 묶음 대표 덱 것으로
+  if (group) { row.sample = group.sample; row.traits = group.traits; }
   const examples = (await env.DB
-    .prepare('SELECT placement, level, board FROM deck_examples WHERE patch = ? AND deck = ? ORDER BY placement ASC, created DESC LIMIT 6')
-    .bind(patch, id).all()).results.map(e => ({ placement: e.placement, level: e.level, ...JSON.parse(e.board) }));
+    .prepare(`SELECT placement, level, board FROM deck_examples WHERE patch = ? AND deck IN (${inList(deckIds)}) ORDER BY placement ASC, created DESC LIMIT 6`)
+    .bind(patch, ...deckIds).all()).results.map(e => ({ placement: e.placement, level: e.level, ...JSON.parse(e.board) }));
   // 이 덱에 들어간 챔피언 (5% 이상 들어간 것만)과 챔피언마다 이 덱에서 많이 든 아이템 5개 (그때 등수 합 포함)
   const units = (await env.DB
     .prepare(`SELECT unit AS id, MAX(rarity) AS rarity, SUM(games) AS games, SUM(place_sum) AS place_sum, SUM(top4) AS top4, SUM(s2) AS s2, SUM(s3) AS s3
-      FROM t_deck_units WHERE patch = ? AND deck = ? AND tier IN (${inList(tiers)}) GROUP BY unit HAVING SUM(games) * 20 >= ? ORDER BY games DESC LIMIT 20`)
-    .bind(patch, id, ...tiers, row.games).all()).results;
+      FROM t_deck_units WHERE patch = ? AND deck IN (${inList(deckIds)}) AND tier IN (${inList(tiers)}) GROUP BY unit HAVING SUM(games) * 20 >= ? ORDER BY games DESC LIMIT 20`)
+    .bind(patch, ...deckIds, ...tiers, row.games).all()).results;
   if (units.length) {
     const items = (await env.DB
-      .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_unit_items WHERE patch = ? AND deck = ? AND tier IN (${inList(tiers)}) GROUP BY unit, item ORDER BY n DESC`)
-      .bind(patch, id, ...tiers).all()).results;
+      .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_unit_items WHERE patch = ? AND deck IN (${inList(deckIds)}) AND tier IN (${inList(tiers)}) GROUP BY unit, item ORDER BY n DESC`)
+      .bind(patch, ...deckIds, ...tiers).all()).results;
     units.forEach(u => { u.items = items.filter(i => i.unit === u.id).slice(0, 5).map(i => ({ id: i.item, n: i.n, place_sum: i.place_sum })); });
   }
   // 덱 판수가 적을 때 쓸, 덱과 상관없는 챔피언별 많이 든 아이템 5개 (이 덱에 나온 챔피언만)
@@ -526,12 +626,14 @@ async function deck(url, env) {
 
 // 사이트가 처음 여는 주소(지금 패치, 다이아몬드 이상)와 똑같은 주소를 열쇠로 저장
 const SNAP_TIERS = TIERS.slice(0, TIERS.indexOf('DIAMOND') + 1).join(',');
+// 순위 모양이 바뀌면 이 앞머리를 바꿈 → 예전 모양으로 저장된 순위를 쓰지 않음 (덱 묶기부터 v2)
+const SNAP_KEY = 'v2:';
 const SNAP_PATHS = ['decks', 'units', 'items'].map(type => `/api/stats?type=${type}&tiers=${SNAP_TIERS}`);
 
 async function saveSnapshots(env) {
   for (const path of SNAP_PATHS) {
     const res = await stats(new URL('https://x' + path), env);
-    if (res.status === 200) await env.SNAP.put(path, await res.text());
+    if (res.status === 200) await env.SNAP.put(SNAP_KEY + path, await res.text());
   }
 }
 
@@ -616,7 +718,7 @@ async function resetDecksIfRuleChanged(env) {
     setMeta(env, 'deck_rule', DECK_RULE),
   ]);
   // 첫 화면용으로 미리 만들어 둔 순위도 지움 (예전 덱 이름이 남지 않게)
-  if (env.SNAP) for (const path of SNAP_PATHS) await env.SNAP.delete(path);
+  if (env.SNAP) for (const path of SNAP_PATHS) await env.SNAP.delete(SNAP_KEY + path);
   return true;
 }
 

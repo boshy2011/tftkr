@@ -374,14 +374,34 @@
       return img(info.img, '', info.name + (u.star ? ' ' + u.star + '성' : ''), '--cc:' + COST_VAR(cost));
     }).join('') + '</div>';
   }
-  // 덱 순위 목록의 챔피언 그림: 마우스를 올리면 설명 카드, 럭스는 형태(요정 등)를 글자로 표시
-  function deckUnits(ids, traits) {
+  // 덱 순위 목록의 챔피언 그림: 마우스를 올리면 설명 카드, 럭스는 형태(요정 등)를 글자로 표시.
+  // 리롤덱이면 3성으로 완성하는 챔피언 위에 ★★★ (stars3: 서버가 준 3성 챔피언과 3성 비율)
+  function deckUnits(sample, traits, style, stars3, emblems) {
+    // 상징을 주로 한 챔피언이 드는 덱이면(그 상징의 40% 이상) 그 챔피언 그림 구석에 상징
+    const emOf = new Map((emblems || []).filter(e => e.holderRate >= 0.4).map(e => [e.holder, e]));
+    const star = /^r/.test(style || '') ? new Map((stars3 || []).map(s => [s.id, s.rate])) : new Map();
+    // 3성 챔피언이 10명 밖으로 밀리지 않게 먼저 자리를 잡고, 나머지는 원래 순서대로
+    const others = sample.filter(id => !star.has(id)).slice(0, Math.max(0, 10 - star.size));
+    const ids = sample.filter(id => star.has(id) || others.includes(id));
+    star.forEach((r, id) => { if (!ids.includes(id)) ids.push(id); });
     return '<div class="mini">' + ids.map(id => {
       const info = champ(id), variant = unitVariant(id, traits);
       const form = variant ? (champInfo[variant].traits || [])[0] : '';
-      return '<span class="mu" data-unit="' + esc(id) + '"' + (variant ? ' data-variant="' + esc(variant) + '"' : '') + '>' +
-        (info.img ? '<img src="' + esc(info.img) + '" alt="' + esc(info.name) + '" loading="lazy" decoding="async" style="--cc:' + COST_VAR(costOf(id)) + '"' + onErr(info.img) + '>' : '') +
+      const rate = star.get(id);
+      return '<span class="mu' + (rate ? ' s3' : '') + '" data-unit="' + esc(id) + '"' + (variant ? ' data-variant="' + esc(variant) + '"' : '') + '>' +
+        (rate ? '<i title="' + Math.round(rate * 100) + '% 판에서 3성">★★★</i>' : '') +
+        (info.img ? '<img src="' + esc(info.img) + '" alt="' + esc(info.name + (rate ? ' 3성' : '')) + '" loading="lazy" decoding="async" style="--cc:' + COST_VAR(costOf(id)) + '"' + onErr(info.img) + '>' : '') +
+        (emOf.has(id) ? (() => { const e = emOf.get(id), x = item(e.id); return '<b class="emb" title="' + esc(x.name) + ' · 이 챔피언이 ' + Math.round(e.holderRate * 100) + '%">' + (x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '"' + onErr(x.img) + '>' : '') + '</b>'; })() : '') +
         (form ? '<em>' + esc(form) + '</em>' : '') + '</span>';
+    }).join('') + '</div>';
+  }
+  // 덱 이름 아래: 이 덱에서 자주 쓴 상징 (상징 · 쓴 판 비율 · 주로 든 챔피언)
+  function emblemTags(emblems) {
+    if (!emblems || !emblems.length) return '';
+    return '<div class="em-tags">' + emblems.map(e => {
+      const x = item(e.id), who = e.holderRate >= 0.4 ? champ(e.holder).name : '';
+      return '<span class="em-tag" title="이 덱 판의 ' + Math.round(e.rate * 100) + '%에서 ' + esc(x.name) + '을(를) 썼어요' + (who ? ' · 주로 ' + esc(who) : '') + '">' +
+        img(x.img, '', x.name) + '<span>' + esc(x.name) + ' ' + Math.round(e.rate * 100) + '%' + (who ? ' · ' + esc(who) : '') + '</span></span>';
     }).join('') + '</div>';
   }
   function matchCard(m, puuid, i, region) {
@@ -577,7 +597,7 @@
         try { sample = JSON.parse(r.sample || '[]'); } catch (e) {}
         let traits = [];
         try { traits = JSON.parse(r.traits || '[]'); } catch (e) {}
-        Object.assign(o, { name: t.name + (c ? ' · ' + c.name : ''), trait: t, carry: c, sample, traits, style: deckStyle(r) });
+        Object.assign(o, { name: t.name + (c ? ' · ' + c.name : ''), trait: t, carry: c, sample, traits, style: deckStyle(r), stars3: r.stars3, emblems: r.emblems });
       }
       return o;
     });
@@ -647,7 +667,7 @@
       if (k === 'decks') {
         nameCell = '<div class="nm">' + traitIcon({ id: r.id.split('|')[0], style: 4, n: '' }) +
           (r.carry ? img(r.carry.img, '', r.carry.name, '--cc:' + COST_VAR(r.carry.cost)) : '') +
-          '<b>' + esc(r.trait.name) + (r.carry ? '<small>' + esc(r.carry.name) + ' 캐리</small>' : '') + '</b></div>';
+          '<b>' + esc(r.trait.name) + (r.carry ? '<small>' + esc(r.carry.name) + ' 캐리</small>' : '') + '</b></div>' + emblemTags(r.emblems);
       } else {
         nameCell = '<div class="nm">' + img(r.img, '', r.name, r.cost ? '--cc:' + COST_VAR(r.cost) : '') + '<b>' + esc(r.name) + '</b></div>';
       }
@@ -659,7 +679,7 @@
         (k === 'decks' ? '<td class="l c-type">' + (r.style ? '<span class="style-tag ' + r.style + '">' + STYLE_LABEL[r.style] + '</span>' : '<span class="style-wait">집계 중</span>') + '</td>' : '') +
         '<td class="l c-name">' + nameCell + '</td>' +
         // 구성(챔피언) 아래 줄에 켜진 시너지
-        (k === 'decks' ? '<td class="l c-comp"><div class="deck-comp">' + deckUnits(r.sample.slice(0, 10), r.traits) + traitChips(r.traits, 8) + '</div></td>' : '') +
+        (k === 'decks' ? '<td class="l c-comp"><div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3, r.emblems) + traitChips(r.traits, 8) + '</div></td>' : '') +
         // 휴대폰에서는 표 대신 카드로 보여서, 숫자 칸마다 이름(data-label)을 붙여 둠
         '<td class="c-stat ' + avgCls + '" data-label="평균 등수"><b>' + r.avg.toFixed(2) + '</b></td><td class="c-stat" data-label="순방률">' + pct(r.top4) + '</td><td class="c-stat" data-label="1등률">' + pct(r.win) + '</td>' +
         (k === 'champs' ? '<td class="c-stat" data-label="3성률">' + pct(r.three) + '</td>' : '') +
@@ -1173,7 +1193,7 @@
         // 판수 기준은 고른 상징 중 가장 적게 쓴 것
         const minN = together ? Math.min(...per.map(p => p.x.n)) : n;
         return { id, per, n, minN, avgWith: ps / n, traitId, carryId, sample, traits,
-          style: deckStyle(deckRow),
+          style: deckStyle(deckRow), stars3: deckRow.stars3,
           games: deckRow.games || 0, avg: deckRow.games ? deckRow.place_sum / deckRow.games : 0, top4: deckRow.games ? deckRow.top4 / deckRow.games : 0 };
       });
       // 판수가 충분한 덱을 먼저 (상징 넣었을 때 평균 등수 순), 적은 덱은 뒤에
@@ -1195,7 +1215,7 @@
               (c ? img(c.img, '', c.name, '--cc:' + COST_VAR(costOf(r.carryId))) : '') +
               '<b>' + esc(t.name) + (c ? '<small>' + esc(c.name) + ' 캐리</small>' : '') + '</b>' +
               (r.style ? '<span class="style-tag ' + r.style + '">' + STYLE_LABEL[r.style] + '</span>' : '<span class="style-wait">집계 중</span>') + '</div>' +
-              (r.sample.length ? '<div class="deck-comp">' + deckUnits(r.sample.slice(0, 10), r.traits) + traitChips(r.traits, 8) + '</div>' : '') +
+              (r.sample.length ? '<div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3) + traitChips(r.traits, 8) + '</div>' : '') +
             '</div>' +
             '<div class="em-stats">' +
               '<div><small>상징 넣었을 때</small><b class="' + cls + '">' + r.avgWith.toFixed(2) + '등</b><small>' + r.n + '판' + (r.minN < EMBLEM_MIN ? ' · 판수 적음' : '') + '</small></div>' +
