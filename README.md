@@ -13,7 +13,7 @@
 | --- | --- |
 | `public/` | 화면 (index.html, app.js, 증강 목록, 랭크 문장) |
 | `src/worker.js` | Cloudflare Worker 서버: API와 1분마다 도는 수집 |
-| `src/db.js`, `src/schema-pg.js` | DB 연결 (Supabase Postgres, 없으면 Cloudflare D1) |
+| `src/db.js`, `src/schema-pg.js` | DB 연결 (Supabase Postgres) |
 | `tools/` | 증강 목록 만들기, Postgres 시험 |
 | `시작하기.md` | 배포와 설정 순서 |
 

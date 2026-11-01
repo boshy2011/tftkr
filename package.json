@@ -5,8 +5,7 @@
     "dev": "wrangler dev --test-scheduled",
     "preview": "wrangler versions upload --preview-alias preview",
     "deploy": "wrangler deploy",
-    "db:init": "wrangler d1 execute tft --remote --file=schema.sql",
-    "db:init-local": "wrangler d1 execute tft --local --file=schema.sql"
+    "test": "node tools/test-postgres.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.3.7",

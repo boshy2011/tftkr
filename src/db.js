@@ -1,23 +1,19 @@
-// DB 연결: DATABASE_URL(Supabase Postgres)이 있으면 Postgres, 없으면 Cloudflare D1을 씀.
-// 서버 코드는 D1과 같은 모양(prepare/bind/first/all/run/batch)으로 두 DB를 똑같이 다룸.
+// DB 연결: Supabase Postgres (Cloudflare 비밀값 DATABASE_URL).
+// 서버 코드는 prepare(sql).bind(...).first()/all()/run(), batch([...]) 모양으로 씀.
 import pg from 'pg';
 
 // Postgres의 SUM·COUNT 결과(bigint)는 문자열로 오므로 숫자로 바꿈
 pg.types.setTypeParser(20, v => parseInt(v, 10));
 
 export function openDb(env) {
-  if (!env.DATABASE_URL) return { kind: 'd1', maxParams: 100, raw: env.DB, ...d1(env.DB) };
+  if (!env.DATABASE_URL) {
+    const e = new Error('DATABASE_URL이 설정되지 않았어요');
+    e.status = 500;
+    e.code = 'no_db';
+    throw e;
+  }
   // 한 문장이 너무 크면 연결이 끊겨서(1000줄짜리에서 확인), 문장당 자리표시를 600개로 나눔
-  return { kind: 'pg', maxParams: 600, ...postgres(env.DATABASE_URL) };
-}
-
-function d1(db) {
-  return {
-    prepare: sql => db.prepare(sql),
-    batch: list => (list.length ? db.batch(list) : Promise.resolve([])),
-    exec: () => Promise.resolve(),
-    close: () => Promise.resolve(),
-  };
+  return { maxParams: 600, ...postgres(env.DATABASE_URL) };
 }
 
 // 연결이 끊겨서 난 오류인지 (이럴 때는 다시 연결해서 한 번 더 시도)
@@ -36,7 +32,7 @@ function postgres(url) {
     return client;
   };
   const drop = () => { const c = client; client = null; if (c) c.end().catch(() => {}); };
-  // D1의 ? 자리표시를 Postgres의 $1, $2 … 로 바꿈 (서버 SQL에는 문자열 안 ? 가 없음)
+  // 서버 SQL의 ? 자리표시를 Postgres의 $1, $2 … 로 바꿈 (서버 SQL에는 문자열 안 ? 가 없음)
   const toPg = sql => { let i = 0; return sql.replace(/\?/g, () => '$' + (++i)); };
   const query = async (sql, params) => {
     try {
@@ -85,7 +81,7 @@ function postgres(url) {
 }
 
 // 여러 줄을 한 번에 넣는 INSERT … VALUES (…),(…) ON CONFLICT … 문장들.
-// D1은 문장당 자리표시 100개까지라 나눠서 만듦
+// 문장 하나가 너무 커지지 않게 maxParams 기준으로 나눠서 만듦
 export function bulkInsert(db, head, cols, rows, tail = '') {
   if (!rows.length) return [];
   const per = Math.max(1, Math.floor(db.maxParams / cols));

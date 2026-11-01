@@ -5,7 +5,7 @@
 // - /api/status : 서버 상태 확인
 // - 1분마다(cron) 아이언~챌린저 랭크 게임을 모아 티어별 통계에 더함
 // 그 밖의 주소는 public/ 폴더의 화면 파일을 그대로 보여 줌
-// DB: DATABASE_URL 비밀값(Supabase Postgres)이 있으면 Postgres, 없으면 Cloudflare D1 (src/db.js)
+// DB: Supabase Postgres (비밀값 DATABASE_URL, src/db.js)
 import { openDb, bulkInsert } from './db.js';
 import { PG_SCHEMA } from './schema-pg.js';
 
@@ -27,7 +27,12 @@ export default {
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
     if (url.pathname === '/api/player') return handle(() => player(url, env)); // 전적검색은 DB를 쓰지 않음
-    const db = await withDb(env);
+    let db;
+    try {
+      db = await withDb(env);
+    } catch (e) {
+      return json({ error: e.code || 'db_unavailable', message: e.message }, 503);
+    }
     try {
       if (url.pathname === '/api/stats') return await handle(() => stats(url, db.env));
       if (url.pathname === '/api/deck') return await handle(() => deck(url, db.env));
@@ -58,7 +63,7 @@ async function handle(fn) {
 let pgReady = false;
 async function withDb(env) {
   const db = openDb(env);
-  if (db.kind === 'pg' && !pgReady) {
+  if (!pgReady) {
     await db.exec(PG_SCHEMA);
     pgReady = true;
   }
@@ -292,14 +297,13 @@ async function status(env) {
   const players = await env.DB.prepare('SELECT COUNT(*) AS n FROM players').first();
   return json({
     ok: true,
-    db: env.DB.kind === 'pg' ? 'postgres' : 'd1',
+    db: 'postgres',
     hasKey: !!env.RIOT_API_KEY,
     players: players ? players.n : 0,
     lastRun: await getMeta(env, 'last_run'),
     lastError: await getMeta(env, 'last_error'),
     ladder: await getMeta(env, 'ladder_count'),
     patch: await getMeta(env, 'tft_patch'),
-    writesToday: await getMeta(env, 'writes_count'),
     matchFields: await getMeta(env, 'match_fields'),
   });
 }
@@ -333,9 +337,6 @@ async function deck(url, env) {
 }
 
 /* ---------- 통계 수집 (cron) ---------- */
-
-// D1 무료 한도(하루 10만 줄 쓰기)를 넘지 않게, 하루 쓰기량이 이 값을 넘으면 그날 수집을 멈춤
-const DAILY_WRITE_BUDGET = 85000;
 
 async function collect(env) {
   const now = Date.now();
@@ -376,22 +377,9 @@ async function cleanup(env, now) {
   return true;
 }
 
-async function writesToday(env, now) {
-  const day = new Date(now).toISOString().slice(0, 10);
-  const [d, n] = await Promise.all([getMeta(env, 'writes_day'), getMeta(env, 'writes_count')]);
-  return { day, count: d === day ? Number(n) || 0 : 0 };
-}
-
-function addWrites(env, w, n) {
-  return [setMeta(env, 'writes_day', w.day), setMeta(env, 'writes_count', w.count + n)];
-}
-
 async function collectOnce(env, now) {
   const r = ROUTES[env.STATS_REGION || 'kr'];
   const perRun = parseInt(env.MATCHES_PER_RUN || '12', 10);
-  const w = await writesToday(env, now);
-  // 하루 쓰기 한도는 D1(무료)에만 있음. Postgres(Supabase)는 한도 없이 계속 모음
-  if (env.DB.kind === 'd1' && w.count >= DAILY_WRITE_BUDGET) return;
 
   // 6시간마다 오래된 기록 정리 (그 회차는 정리만)
   if (await cleanup(env, now)) return;
@@ -402,7 +390,7 @@ async function collectOnce(env, now) {
     env.step = 'ladder';
     const count = await refreshLadder(env, r);
     env.step = 'ladder-done';
-    const stmts = [setMeta(env, 'ladder_count', count), ...addWrites(env, w, count + 3)];
+    const stmts = [setMeta(env, 'ladder_count', count)];
     // 명단을 하나도 못 받았으면 다음 회차에 다시 시도
     if (count) stmts.push(setMeta(env, 'ladder_at', now));
     await env.DB.batch(stmts);
@@ -443,7 +431,7 @@ async function collectOnce(env, now) {
       if (e.code === 'rate_limited' || e.code === 'bad_key') throw e;
     }
   }
-  await save(env, agg, done, now, patch, w, tier);
+  await save(env, agg, done, now, patch, tier);
 }
 
 // 챌린저·그랜드마스터·마스터는 전체 명단(티어마다 최대 1000명), 다이아몬드~아이언은
@@ -559,8 +547,8 @@ const OPS_SUM = OPS_COLS.map(c => `SUM(${c}) AS ${c}`).join(', ');
 // Riot 기록의 rarity 값 → 챔피언 코스트
 const RARITY_COST = { 0: 1, 1: 2, 2: 3, 3: 3, 4: 4, 5: 4, 6: 5, 7: 5 };
 
-// 한 회차에 모은 통계를 표마다 여러 줄씩 한 번에 넣음 (D1·Postgres 둘 다 동작)
-async function save(env, agg, done, now, patchState, w, tier) {
+// 한 회차에 모은 통계를 표마다 여러 줄씩 한 번에 넣음
+async function save(env, agg, done, now, patchState, tier) {
   const db = env.DB;
   const stmts = [];
   const STAT = 'games, place_sum, top4, wins';
@@ -589,7 +577,6 @@ async function save(env, agg, done, now, patchState, w, tier) {
   stmts.push(...bulkInsert(db, 'INSERT INTO seen (id, created)', 2, done.map(id => [id, now]), 'ON CONFLICT(id) DO NOTHING'));
   if (agg.fields) stmts.push(setMeta(env, 'match_fields', agg.fields));
   if (patchState.changed) stmts.push(setMeta(env, 'tft_patch', patchState.label), setMeta(env, 'tft_set', patchState.set));
-  stmts.push(...addWrites(env, w, stmts.length + 4));
   await db.batch(stmts);
 }
 

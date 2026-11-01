@@ -1,4 +1,4 @@
-// Supabase(Postgres)용 표. 서버가 처음 연결할 때 없으면 만듦 (D1용은 schema.sql)
+// Supabase(Postgres) 표. 서버가 처음 연결할 때 없으면 만듦
 // 시각(ms)은 32비트를 넘으므로 BIGINT
 export const PG_SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);

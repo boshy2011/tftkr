@@ -31,7 +31,7 @@ const stmt = (sql, params = []) => ({
   run: async () => { await pgl.query(toPg(sql), params); },
 });
 const db = {
-  kind: 'pg', maxParams: 30000,
+  maxParams: 600,
   prepare: sql => stmt(sql),
   batch: async list => { await pgl.transaction(async tx => { for (const s of list) await tx.query(toPg(s.sql), s.params); }); },
   exec: sql => pgl.exec(sql),
@@ -61,7 +61,7 @@ const patchState = { label: '18.5', set: 18 };
 for (const round of [1, 2]) {
   const agg = new Map();
   w.addMatch(agg, match(round), patchState);
-  await w.save(env, agg, ['KR_' + round], Date.now(), patchState, { day: '2026-11-01', count: 0 }, 'DIAMOND');
+  await w.save(env, agg, ['KR_' + round], Date.now(), patchState, 'DIAMOND');
 }
 
 const ok = (cond, msg) => { console.log((cond ? '✅ ' : '❌ ') + msg); if (!cond) process.exitCode = 1; };

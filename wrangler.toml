@@ -14,11 +14,7 @@ directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
 
-# 통계 DB (Cloudflare D1)
-[[d1_databases]]
-binding = "DB"
-database_name = "tft"
-database_id = "fa0cfc1e-f194-4cd4-bcec-5a1237a116d6"
+# 통계 DB는 Supabase Postgres: 연결 주소는 Cloudflare 비밀값 DATABASE_URL 로 넣음
 
 # 1분마다 상위 랭커 게임을 모아 통계에 더함
 # (Riot 키 한도: 2분에 100번. 수집이 1분에 최대 31번 쓰고, 남는 몫은 전적검색용)
