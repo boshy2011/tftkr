@@ -7,7 +7,7 @@
 // 그 밖의 주소는 public/ 폴더의 화면 파일을 그대로 보여 줌
 // DB: Supabase Postgres (비밀값 DATABASE_URL, src/db.js)
 import { openDb, bulkInsert } from './db.js';
-import { PG_SCHEMA } from './schema-pg.js';
+import { PG_SCHEMA, SCHEMA_VERSION } from './schema-pg.js';
 
 const ROUTES = {
   kr: { platform: 'kr', regional: 'asia' },
@@ -47,7 +47,7 @@ export default {
       if (url.pathname === '/api/stats') res = await handle(() => stats(url, db.env));
       else if (url.pathname === '/api/deck') res = await handle(() => deck(url, db.env));
       else if (url.pathname === '/api/emblems') res = await handle(() => emblems(url, db.env));
-      else if (url.pathname === '/api/status') return await handle(() => status(db.env));
+      else if (url.pathname === '/api/status') return await handle(() => status({ ...db.env, PROBE: url.searchParams.get('probe') === '1' }));
       else return json({ error: 'not_found' }, 404);
       if (res.status === 200) memPut(url.pathname + url.search, await res.clone().text());
       return res;
@@ -75,10 +75,16 @@ async function handle(fn) {
 // 이번 요청에서 쓸 DB를 열어 env.DB 자리에 넣음. Postgres는 처음 연결할 때 표가 없으면 만듦
 let pgReady = false;
 // 표 만들기(PG_SCHEMA)는 매분 도는 수집에서만 함. 화면 요청마다 하면 수집 중인 표를 기다리느라 느려짐
+// 표 만들기에는 ALTER TABLE(표 전체 잠금)이 들어 있어서, 표 구조 번호(SCHEMA_VERSION)가 바뀌었을 때만 실행.
+// (예전에는 수집 서버가 새로 뜰 때마다 실행해서, 그동안 화면 요청이 10~40초씩 멈추곤 했음)
 async function withDb(env, schema = false) {
   const db = openDb(env);
   if (schema && !pgReady) {
-    await db.exec(PG_SCHEMA);
+    const v = await db.prepare("SELECT v FROM meta WHERE k = 'schema_version'").first().catch(() => null);
+    if (!v || v.v !== SCHEMA_VERSION) {
+      await db.exec(PG_SCHEMA);
+      await db.prepare("INSERT INTO meta (k, v) VALUES ('schema_version', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(SCHEMA_VERSION).run();
+    }
     pgReady = true;
   }
   return { env: { ...env, DB: db }, close: () => db.close() };
@@ -421,10 +427,34 @@ async function emblems(url, env) {
 }
 
 async function status(env) {
+  // 속도 확인용: DB 연결+첫 쿼리 시간, 그다음 아주 가벼운 쿼리 한 번 시간 (ms)
+  const t0 = Date.now();
+  await env.DB.prepare('SELECT 1').first();
+  const t1 = Date.now();
+  await env.DB.prepare('SELECT 1').first();
+  const t2 = Date.now();
   const players = await env.DB.prepare('SELECT COUNT(*) AS n FROM players').first();
+  // ?probe=1: 무거운 쿼리마다 걸린 시간 (ms) — 속도 점검용
+  let probe;
+  if (env.PROBE) {
+    const tiers = TIERS, patch = await getMeta(env, 'tft_patch') && (await env.DB.prepare('SELECT patch FROM t_patches ORDER BY updated DESC LIMIT 1').first()).patch;
+    const time = async (name, sql, args) => { const t = Date.now(); const r = (await env.DB.prepare(sql).bind(...args).all()).results.length; probe[name] = (Date.now() - t) + 'ms/' + r; };
+    probe = { patch };
+    await time('select1', 'SELECT 1', []);
+    await time('selectParam', 'SELECT CAST(? AS INTEGER) AS x', [1]);
+    await time('selectParam2', 'SELECT CAST(? AS INTEGER) AS x', [2]);
+    await time('patches', `SELECT patch, SUM(matches) AS matches FROM t_patches WHERE tier IN (${inList(tiers)}) GROUP BY patch`, tiers);
+    await time('decks', `SELECT id, SUM(games) AS games FROM t_decks WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY id HAVING SUM(games) >= 3`, [patch, ...tiers]);
+    await time('units', `SELECT id, SUM(games) AS games FROM t_units WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY id`, [patch, ...tiers]);
+    await time('emblemItems', `SELECT item, deck, unit, SUM(n) AS n FROM t_deck_unit_items WHERE patch = ? AND tier IN (${inList(tiers)}) AND item LIKE '%Emblem%' GROUP BY item, deck, unit`, [patch, ...tiers]);
+    await time('deckUnitItems', `SELECT COUNT(*) FROM t_deck_unit_items WHERE patch = ?`, [patch]);
+    await time('deckExamples', `SELECT deck FROM deck_examples WHERE patch = ? LIMIT 50`, [patch]);
+  }
   return json({
+    probe,
     ok: true,
     db: 'postgres',
+    dbMs: { connect: t1 - t0, roundTrip: t2 - t1 },
     hasKey: !!env.RIOT_API_KEY,
     players: players ? players.n : 0,
     lastRun: await getMeta(env, 'last_run'),

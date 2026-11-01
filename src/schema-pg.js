@@ -1,5 +1,8 @@
 // Supabase(Postgres) 표. 서버가 처음 연결할 때 없으면 만듦
 // 시각(ms)은 32비트를 넘으므로 BIGINT
+// 표 구조를 바꾸면 이 번호를 올림 → 다음 수집 때 한 번만 아래 SQL을 실행
+export const SCHEMA_VERSION = '3';
+
 export const PG_SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 
@@ -80,4 +83,7 @@ CREATE TABLE IF NOT EXISTS deck_examples (
   board TEXT NOT NULL, created BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS deck_examples_by_deck ON deck_examples (patch, deck);
+
+-- 상징 추천: 덱별 아이템 중 상징만 빠르게 찾기 (상징 줄만 담는 작은 색인)
+CREATE INDEX IF NOT EXISTS deck_unit_items_emblems ON t_deck_unit_items (patch, tier) WHERE item LIKE '%Emblem%';
 `;

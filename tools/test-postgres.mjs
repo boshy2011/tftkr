@@ -19,21 +19,24 @@ const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
 
-// PGlite를 서버가 쓰는 DB 모양(prepare/bind/first/all/run/batch)으로 감쌈
+// PGlite를 서버가 쓰는 DB 모양(prepare/bind/first/all/run/batch)으로 감쌈.
+// 실제 서버처럼 값을 SQL 안에 적어서(inlineParams) 보냄 → 그 방식이 모든 쿼리에서 되는지도 함께 시험
+const { inlineParams } = await import(new URL('src/db.js', root).href);
 const pgl = new PGlite();
-const toPg = sql => { let i = 0; return sql.replace(/\?/g, () => '$' + (++i)); };
 const num = rows => rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'bigint' ? Number(v) : v])));
+const run = async (sql, params) => num((await pgl.query(inlineParams(sql, params))).rows);
 const stmt = (sql, params = []) => ({
   sql, params,
   bind: (...p) => stmt(sql, p),
-  all: async () => ({ results: num((await pgl.query(toPg(sql), params)).rows) }),
-  first: async () => num((await pgl.query(toPg(sql), params)).rows)[0] || null,
-  run: async () => { await pgl.query(toPg(sql), params); },
+  all: async () => ({ results: await run(sql, params) }),
+  first: async () => (await run(sql, params))[0] || null,
+  run: async () => { await run(sql, params); },
 });
 const db = {
   maxParams: 600,
   prepare: sql => stmt(sql),
-  batch: async list => { await pgl.transaction(async tx => { for (const s of list) await tx.query(toPg(s.sql), s.params); }); },
+  // 서버처럼 여러 문장을 ; 로 이어서 한 번에 실행
+  batch: async list => { await pgl.transaction(async tx => { await tx.exec(list.map(s => inlineParams(s.sql, s.params)).join(';\n')); }); },
   exec: sql => pgl.exec(sql),
   close: async () => {},
 };
@@ -97,6 +100,11 @@ ok(Number(seen) === 2, `처리한 게임 기록: ${seen}개`);
 await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) VALUES ('18.5c', 'DIAMOND', $1, 'TFT18_Sett', 'TFT18_Item_BrawlerEmblem', 3, 9)", [d0.id]);
 const em = await read(await w.emblems(new URL('https://x/api/emblems?tiers=DIAMOND'), env));
 ok(em.emblems.length === 1 && em.emblems[0].uses === 3 && em.decks[d0.id] && em.decks[d0.id].games === 16, `상징 추천: ${JSON.stringify(em.emblems.map(e => [e.id, e.uses, e.decks.length]))}`);
+
+// 값을 SQL에 적어 넣을 때 따옴표·역슬래시·SQL 같은 글자가 그대로 값으로만 들어가는지
+const tricky = "it's \\ '); DROP TABLE meta; --";
+const back = await db.prepare('SELECT CAST(? AS TEXT) AS v, CAST(? AS INTEGER) AS n').bind(tricky, 42).first();
+ok(back.v === tricky && back.n === 42 && Number((await pgl.query('SELECT COUNT(*) AS n FROM meta')).rows[0].n) > 0, `값 넣기 안전: ${JSON.stringify(back)}`);
 
 // 덱 규칙이 바뀌면 덱 통계만 한 번 지움 (챔피언 통계는 그대로), 두 번째는 지우지 않음
 const unitsBefore = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_units')).rows[0].n);

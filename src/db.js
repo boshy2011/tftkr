@@ -41,15 +41,16 @@ function postgres(url) {
     return client;
   };
   const drop = () => { const c = client; client = null; if (c) c.end().catch(() => {}); };
-  // 서버 SQL의 ? 자리표시를 Postgres의 $1, $2 … 로 바꿈 (서버 SQL에는 문자열 안 ? 가 없음)
-  const toPg = sql => { let i = 0; return sql.replace(/\?/g, () => '$' + (++i)); };
+  // 값을 SQL 안에 안전하게 적어서 한 번에 보냄 (inlineParams). 값을 따로 보내는 방식은 Supabase까지
+  // 왕복이 3번 생겨서 쿼리마다 약 3배 느렸음
   const query = async (sql, params) => {
+    const text = inlineParams(sql, params);
     try {
-      return await (await connect()).query(toPg(sql), params);
+      return await (await connect()).query(text);
     } catch (e) {
       if (!isConnectionError(e)) throw e;
       drop();
-      return (await connect()).query(toPg(sql), params);
+      return (await connect()).query(text);
     }
   };
   const stmt = (sql, params = []) => ({
@@ -67,7 +68,14 @@ function postgres(url) {
         const c = await connect();
         await c.query('BEGIN');
         try {
-          for (const s of list) await c.query(toPg(s.sql), s.params);
+          // 여러 문장을 ; 로 이어서 약 200KB씩 한 번에 보냄 (문장마다 왕복하지 않게)
+          let chunk = '';
+          for (const s of list) {
+            const text = inlineParams(s.sql, s.params);
+            if (chunk && chunk.length + text.length > 200000) { await c.query(chunk); chunk = ''; }
+            chunk += (chunk ? ';\n' : '') + text;
+          }
+          if (chunk) await c.query(chunk);
           await c.query('COMMIT');
         } catch (e) {
           await c.query('ROLLBACK').catch(() => {});
@@ -87,6 +95,30 @@ function postgres(url) {
     exec: async sql => { await (await connect()).query(sql); },
     close: async () => { if (client) { const c = client; client = null; await c.end().catch(() => {}); } },
   };
+}
+
+// SQL의 ? 자리에 값을 문자열 상수로 넣음 (작은따옴표·역슬래시는 Postgres 규칙대로 이스케이프).
+// 값은 모두 따옴표로 감싸서 Postgres가 칸의 타입에 맞게 읽게 함 (자리표시로 보낼 때와 같은 동작).
+// 서버 SQL에는 문자열 안에 ? 가 없음
+export function inlineParams(sql, params = []) {
+  let i = 0;
+  const text = sql.replace(/\?/g, () => {
+    if (i >= params.length) throw new Error('SQL 자리표시보다 값이 적어요');
+    const v = params[i++];
+    if (v === null || v === undefined) return 'NULL';
+    const str = typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v);
+    let out = "'", backslash = false;
+    for (const ch of str) {
+      if (ch === "'") out += "''";
+      else if (ch === '\\') { out += '\\\\'; backslash = true; }
+      else if (ch === '\0') continue; // Postgres 문자열에 넣을 수 없는 글자
+      else out += ch;
+    }
+    out += "'";
+    return backslash ? ' E' + out : out;
+  });
+  if (i !== params.length) throw new Error('SQL 자리표시와 값 개수가 달라요');
+  return text;
 }
 
 // 여러 줄을 한 번에 넣는 INSERT … VALUES (…),(…) ON CONFLICT … 문장들.
