@@ -14,7 +14,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
   .replace('export default {', 'const __worker = {');
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
-  src + '\nexport { save, stats, deck, status, addMatch, refreshLadder, setMeta, getMeta, cleanup, collectRange, PG_SCHEMA };\n';
+  src + '\nexport { save, stats, deck, status, addMatch, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, PG_SCHEMA };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
@@ -52,7 +52,7 @@ const player = (place, level, units) => ({
 const match = t => ({ info: {
   queue_id: 1100, tft_set_number: 18, game_datetime: Date.parse('2026-10-30T12:00:00+09:00') + t,
   participants: [1, 2, 3, 4, 5, 6, 7, 8].map(p => player(p, p < 3 ? 9 : 8, [
-    unit('TFT18_Sett', 3, 1, ['TFT_Item_Warmog', 'TFT_Item_Bramble', 'TFT_Item_Gargoyle']),
+    unit('TFT18_Sett', 3, 1, ['TFT_Item_InfinityEdge', 'TFT_Item_GiantSlayer', 'TFT_Item_Bramble']),
     unit('TFT18_Ahri', 2, 4, ['TFT_Item_JeweledGauntlet', 'TFT_Item_Rabadon']),
   ])),
 } });
@@ -73,6 +73,7 @@ ok(s.matches === 2, `모은 게임 수: ${s.matches}`);
 const d0 = s.rows[0];
 ok(d0 && d0.games === 16 && d0.lv9 === 4 && d0.s2 === 16, `덱 통계 합산: games=${d0?.games} lv9=${d0?.lv9} s2=${d0?.s2}`);
 ok(typeof d0.games === 'number', '숫자가 문자열이 아니라 숫자로 옴');
+ok(d0.id.endsWith('|TFT18_Sett'), `메인 캐리는 딜템 든 2코스트 3성(리롤): ${d0.id}`);
 ok(JSON.parse(d0.traits || '[]')[0]?.id === 'TFT18_Brawler', `덱 시너지 저장: ${d0.traits}`);
 
 const u = await read(await w.stats(new URL('https://x/api/stats?type=units&tiers=DIAMOND,MASTER'), env));
@@ -91,6 +92,18 @@ ok(st.ok && st.players === 0, `상태 확인: ${JSON.stringify({ players: st.pla
 
 const seen = (await pgl.query('SELECT COUNT(*) AS n FROM seen')).rows[0].n;
 ok(Number(seen) === 2, `처리한 게임 기록: ${seen}개`);
+
+// 상징 추천: 덱에서 상징을 든 기록이 있으면 그 덱과 덱 성적을 같이 돌려줌
+await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) VALUES ('18.5c', 'DIAMOND', $1, 'TFT18_Sett', 'TFT18_Item_BrawlerEmblem', 3, 9)", [d0.id]);
+const em = await read(await w.emblems(new URL('https://x/api/emblems?tiers=DIAMOND'), env));
+ok(em.emblems.length === 1 && em.emblems[0].uses === 3 && em.decks[d0.id] && em.decks[d0.id].games === 16, `상징 추천: ${JSON.stringify(em.emblems.map(e => [e.id, e.uses, e.decks.length]))}`);
+
+// 덱 규칙이 바뀌면 덱 통계만 한 번 지움 (챔피언 통계는 그대로), 두 번째는 지우지 않음
+const unitsBefore = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_units')).rows[0].n);
+const firstReset = await w.resetDecksIfRuleChanged(env);
+const decksLeft = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_decks')).rows[0].n) + Number((await pgl.query('SELECT COUNT(*) AS n FROM deck_examples')).rows[0].n);
+const unitsAfter = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_units')).rows[0].n);
+ok(firstReset && decksLeft === 0 && unitsAfter === unitsBefore && !(await w.resetDecksIfRuleChanged(env)), `덱 규칙 변경 시 덱 통계 초기화: 남은 덱 ${decksLeft}, 챔피언 ${unitsBefore}→${unitsAfter}`);
 
 // 수집 기간: 지금 패치(18.5c)가 목표보다 적으면 18.5c만, 다 차면 바로 아래 패치(18.5b)부터
 await w.setMeta(env, 'tft_set', 18).run();

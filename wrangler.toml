@@ -21,6 +21,11 @@ run_worker_first = ["/api/*"]
 [triggers]
 crons = ["* * * * *"]
 
+# 첫 화면용으로 미리 만들어 둔 순위 (수집이 10분마다 갱신, 첫 방문도 DB를 기다리지 않게)
+[[kv_namespaces]]
+binding = "SNAP"
+id = "5dc8d0e5f64347a691750e66f13bb4f6"
+
 [vars]
 STATS_REGION = "kr"
 # 한 회차(1분)에 쓰는 Riot 요청 수. 새 게임이 적으면 같은 티어의 다음 사람으로 넘어가 채움

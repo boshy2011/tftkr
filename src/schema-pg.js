@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS t_unit_items (
   PRIMARY KEY (patch, tier, unit, item)
 );
 
+-- 전적검색에서 받은 게임 기록 (정리한 JSON). 같은 게임을 Riot에 다시 요청하지 않게 14일 보관
+CREATE TABLE IF NOT EXISTS match_cache (id TEXT PRIMARY KEY, body TEXT NOT NULL, created BIGINT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS deck_examples (
   patch TEXT NOT NULL, deck TEXT NOT NULL,
   placement INTEGER NOT NULL, level INTEGER NOT NULL,

@@ -27,6 +27,15 @@ export default {
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
     if (url.pathname === '/api/player') return handle(() => player(url, env)); // 전적검색은 DB를 쓰지 않음
+    // 통계·덱 상세는 같은 주소면 잠시 서버 메모리에 둔 답을 바로 돌려줌 (DB 연결에 1초 넘게 걸려서)
+    const cacheable = url.pathname === '/api/stats' || url.pathname === '/api/deck' || url.pathname === '/api/emblems';
+    const hit = cacheable && memGet(url.pathname + url.search);
+    if (hit) return jsonText(hit, 120);
+    // 첫 화면 순위는 수집이 10분마다 KV에 만들어 둔 것을 바로 돌려줌
+    if (env.SNAP && SNAP_PATHS.includes(url.pathname + url.search)) {
+      const snap = await env.SNAP.get(url.pathname + url.search, { cacheTtl: 300 }); // 각 지역 서버에 5분간 보관
+      if (snap) { memPut(url.pathname + url.search, snap); return jsonText(snap, 120); }
+    }
     let db;
     try {
       db = await withDb(env);
@@ -34,10 +43,14 @@ export default {
       return json({ error: e.code || 'db_unavailable', message: e.message }, 503);
     }
     try {
-      if (url.pathname === '/api/stats') return await handle(() => stats(url, db.env));
-      if (url.pathname === '/api/deck') return await handle(() => deck(url, db.env));
-      if (url.pathname === '/api/status') return await handle(() => status(db.env));
-      return json({ error: 'not_found' }, 404);
+      let res;
+      if (url.pathname === '/api/stats') res = await handle(() => stats(url, db.env));
+      else if (url.pathname === '/api/deck') res = await handle(() => deck(url, db.env));
+      else if (url.pathname === '/api/emblems') res = await handle(() => emblems(url, db.env));
+      else if (url.pathname === '/api/status') return await handle(() => status(db.env));
+      else return json({ error: 'not_found' }, 404);
+      if (res.status === 200) memPut(url.pathname + url.search, await res.clone().text());
+      return res;
     } finally {
       ctx.waitUntil(db.close());
     }
@@ -45,7 +58,7 @@ export default {
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
-      const db = await withDb(env);
+      const db = await withDb(env, true);
       try { await collect(db.env); } finally { await db.close(); }
     })());
   },
@@ -61,9 +74,10 @@ async function handle(fn) {
 
 // 이번 요청에서 쓸 DB를 열어 env.DB 자리에 넣음. Postgres는 처음 연결할 때 표가 없으면 만듦
 let pgReady = false;
-async function withDb(env) {
+// 표 만들기(PG_SCHEMA)는 매분 도는 수집에서만 함. 화면 요청마다 하면 수집 중인 표를 기다리느라 느려짐
+async function withDb(env, schema = false) {
   const db = openDb(env);
-  if (!pgReady) {
+  if (schema && !pgReady) {
     await db.exec(PG_SCHEMA);
     pgReady = true;
   }
@@ -71,6 +85,21 @@ async function withDb(env) {
 }
 
 /* ---------- 공통 ---------- */
+
+// 서버 메모리 임시 저장 (같은 서버 인스턴스 안에서만, 1분). 수집이 매분이라 1분 지나면 새로 읽음
+const MEM_TTL = 60e3;
+const mem = new Map();
+function memGet(key) {
+  const e = mem.get(key);
+  return e && Date.now() - e.at < MEM_TTL ? e.body : null;
+}
+function memPut(key, body) {
+  if (mem.size > 300) mem.clear();
+  mem.set(key, { at: Date.now(), body });
+}
+function jsonText(text, maxAge) {
+  return new Response(text, { headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': `public, max-age=${maxAge}` } });
+}
 
 function json(body, status = 200, maxAge = 0) {
   return new Response(JSON.stringify(body), {
@@ -204,18 +233,44 @@ function trimMatch(m) {
   };
 }
 
-async function getMatch(env, regional, id) {
-  // 끝난 게임은 바뀌지 않으므로 캐시 (workers.dev 주소에서는 캐시가 동작하지 않을 수 있음)
-  const cache = caches.default;
-  const key = new Request(`https://tft-cache.internal/match/${id}`);
-  const hit = await cache.match(key);
-  if (hit) return hit.json();
-  const m = trimMatch(await riot(env, `https://${regional}.api.riotgames.com/tft/match/v1/matches/${id}`));
-  await cache.put(key, new Response(JSON.stringify(m), {
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=604800' },
-  }));
-  return m;
+// 게임 기록 여러 개: DB에 저장해 둔 것은 거기서, 없는 것만 Riot에서 받아 저장.
+// Riot 키 한도(1초에 20번)를 넘지 않게 10개씩 나눠 받고, 한도에 걸리면 잠깐 쉬었다가 한 번 더 시도
+async function getMatches(env, regional, ids, db) {
+  const found = new Map();
+  if (db && ids.length) {
+    try {
+      const rows = (await db.prepare(`SELECT id, body FROM match_cache WHERE id IN (${inList(ids)})`).bind(...ids).all()).results;
+      rows.forEach(r => found.set(r.id, JSON.parse(r.body)));
+    } catch (e) { /* DB가 안 되면 전부 Riot에서 받음 */ }
+  }
+  const missing = ids.filter(id => !found.has(id));
+  const fetched = [];
+  const one = async id => {
+    const url = `https://${regional}.api.riotgames.com/tft/match/v1/matches/${id}`;
+    try {
+      return trimMatch(await riot(env, url));
+    } catch (e) {
+      if (e.code !== 'rate_limited') return null;
+      await new Promise(r => setTimeout(r, 1500));
+      try { return trimMatch(await riot(env, url)); } catch (e2) { return null; }
+    }
+  };
+  for (let i = 0; i < missing.length; i += 10) {
+    if (i) await new Promise(r => setTimeout(r, 1000));
+    const part = await Promise.all(missing.slice(i, i + 10).map(id => one(id).catch(() => null)));
+    part.forEach(m => { if (m) { found.set(m.id, m); fetched.push(m); } });
+  }
+  if (db && fetched.length) {
+    try {
+      await db.batch(bulkInsert(db, 'INSERT INTO match_cache (id, body, created)', 3,
+        fetched.map(m => [m.id, JSON.stringify(m), Date.now()]), 'ON CONFLICT(id) DO NOTHING'));
+    } catch (e) { /* 저장 못 해도 화면에는 보여 줌 */ }
+  }
+  return ids.map(id => found.get(id)).filter(Boolean);
 }
+
+// 랭크 → 더블 업 → 초고속 모드 순서
+const LEAGUE_ORDER = ['RANKED_TFT', 'RANKED_TFT_DOUBLE_UP', 'RANKED_TFT_TURBO'];
 
 async function player(url, env) {
   const r = ROUTES[url.searchParams.get('region') || 'kr'];
@@ -224,27 +279,37 @@ async function player(url, env) {
   const tag = (url.searchParams.get('tag') || '').trim();
   if (!name || !tag) throw httpError(400, 'bad_query');
   const start = Math.max(0, parseInt(url.searchParams.get('start'), 10) || 0);
-  const count = Math.min(10, Math.max(1, parseInt(url.searchParams.get('count'), 10) || 10));
+  const count = Math.min(20, Math.max(1, parseInt(url.searchParams.get('count'), 10) || 20));
 
-  const acc = await riot(env, `https://${r.regional}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(name)}/${encodeURIComponent(tag)}`);
-  const [summoner, league, ids] = await Promise.all([
-    start ? null : riot(env, `https://${r.platform}.api.riotgames.com/tft/summoner/v1/summoners/by-puuid/${acc.puuid}`).catch(() => null),
-    start ? [] : riot(env, `https://${r.platform}.api.riotgames.com/tft/league/v1/by-puuid/${acc.puuid}`).catch(() => []),
-    riot(env, `https://${r.regional}.api.riotgames.com/tft/match/v1/matches/by-puuid/${acc.puuid}/ids?start=${start}&count=${count}`),
-  ]);
-  const matches = await Promise.all(ids.map(id => getMatch(env, r.regional, id).catch(() => null)));
+  // 게임 기록 저장소(DB)는 Riot 계정 조회와 동시에 연결. 연결이 안 되면 저장소 없이 진행
+  const dbOpen = withDb(env).catch(() => null);
+  try {
+    const acc = await riot(env, `https://${r.regional}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(name)}/${encodeURIComponent(tag)}`);
+    const [summoner, league, ids] = await Promise.all([
+      start ? null : riot(env, `https://${r.platform}.api.riotgames.com/tft/summoner/v1/summoners/by-puuid/${acc.puuid}`).catch(() => null),
+      start ? [] : riot(env, `https://${r.platform}.api.riotgames.com/tft/league/v1/by-puuid/${acc.puuid}`).catch(() => []),
+      riot(env, `https://${r.regional}.api.riotgames.com/tft/match/v1/matches/by-puuid/${acc.puuid}/ids?start=${start}&count=${count}`),
+    ]);
+    const db = await dbOpen;
+    const matches = await getMatches(env, r.regional, ids, db && db.env.DB);
 
-  return json({
-    account: { name: acc.gameName, tag: acc.tagLine, puuid: acc.puuid },
-    summoner: summoner && { icon: summoner.profileIconId, level: summoner.summonerLevel },
-    league: (league || []).map(l => ({
-      queue: l.queueType, tier: l.tier, rank: l.rank, lp: l.leaguePoints,
-      wins: l.wins, losses: l.losses, ratedTier: l.ratedTier, ratedRating: l.ratedRating,
-    })),
-    matches: matches.filter(Boolean),
-    start,
-    more: ids.length === count,
-  }, 200, 60);
+    const rank = q => { const i = LEAGUE_ORDER.indexOf(q); return i < 0 ? 99 : i; };
+    return json({
+      account: { name: acc.gameName, tag: acc.tagLine, puuid: acc.puuid },
+      summoner: summoner && { icon: summoner.profileIconId, level: summoner.summonerLevel },
+      league: (league || []).slice().sort((a, b) => rank(a.queueType) - rank(b.queueType)).map(l => ({
+        queue: l.queueType, tier: l.tier, rank: l.rank, lp: l.leaguePoints,
+        wins: l.wins, losses: l.losses, ratedTier: l.ratedTier, ratedRating: l.ratedRating,
+      })),
+      matches,
+      // Riot 요청 한도에 걸려 못 받은 게임 수 (화면에서 안내)
+      missing: ids.length - matches.length,
+      start,
+      more: ids.length === count,
+    }, 200, 60);
+  } finally {
+    dbOpen.then(db => db && db.close()).catch(() => {});
+  }
 }
 
 /* ---------- 통계 조회 ---------- */
@@ -309,6 +374,52 @@ async function fillDeckTraits(env, patch, rows) {
   rows.forEach(r => { if (!r.traits && byDeck.has(r.id)) r.traits = byDeck.get(r.id); });
 }
 
+/* ---------- 상징 추천 ---------- */
+
+// 상징마다: 그 상징을 실제로 든 덱(덱별 든 판 수·그때 등수 합)과, 그 덱들의 전체 성적
+async function emblems(url, env) {
+  const tiers = tiersFrom(url);
+  let patch = url.searchParams.get('patch');
+  if (!patch) {
+    const ps = (await env.DB.prepare(`SELECT DISTINCT patch FROM t_patches WHERE tier IN (${inList(tiers)})`).bind(...tiers).all()).results.sort(cmpPatch);
+    patch = ps[0] && ps[0].patch;
+  }
+  if (!patch) return json({ patch: null, emblems: [], decks: {} });
+  const rows = (await env.DB
+    .prepare(`SELECT item, deck, unit, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_unit_items
+      WHERE patch = ? AND tier IN (${inList(tiers)}) AND item LIKE '%Emblem%' GROUP BY item, deck, unit`)
+    .bind(patch, ...tiers).all()).results;
+  // 상징 → 덱 → 그 상징을 든 챔피언(holders: 든 판 수·그때 등수 합, 많이 든 순 3명)
+  const byItem = new Map();
+  for (const r of rows) {
+    const e = byItem.get(r.item) || { id: r.item, uses: 0, decks: [], byDeck: new Map() };
+    e.uses += r.n;
+    let d = e.byDeck.get(r.deck);
+    if (!d) { d = { deck: r.deck, n: 0, place_sum: 0, holders: [] }; e.byDeck.set(r.deck, d); e.decks.push(d); }
+    d.n += r.n;
+    d.place_sum += r.place_sum;
+    d.holders.push({ unit: r.unit, n: r.n, place_sum: r.place_sum });
+    byItem.set(r.item, e);
+  }
+  for (const e of byItem.values()) {
+    delete e.byDeck;
+    e.decks.forEach(d => { d.holders = d.holders.sort((a, b) => b.n - a.n).slice(0, 3); });
+  }
+  // 상징마다 많이 든 덱 40개까지 (여러 상징을 같이 고르면 겹치는 덱을 찾으므로 넉넉히)
+  const list = [...byItem.values()].sort((a, b) => b.uses - a.uses);
+  list.forEach(e => { e.decks = e.decks.sort((a, b) => b.n - a.n).slice(0, 40); });
+  const ids = [...new Set(list.flatMap(e => e.decks.map(d => d.deck)))];
+  const decks = {};
+  for (let i = 0; i < ids.length; i += 400) {
+    const part = ids.slice(i, i + 400);
+    (await env.DB
+      .prepare(`SELECT id, SUM(games) AS games, SUM(place_sum) AS place_sum, SUM(top4) AS top4, SUM(wins) AS wins, MAX(sample) AS sample, MAX(traits) AS traits, ${OPS_SUM}
+        FROM t_decks WHERE patch = ? AND tier IN (${inList(tiers)}) AND id IN (${inList(part)}) GROUP BY id`)
+      .bind(patch, ...tiers, ...part).all()).results.forEach(d => { decks[d.id] = d; });
+  }
+  return json({ patch, emblems: list, decks }, 200, 120);
+}
+
 async function status(env) {
   const players = await env.DB.prepare('SELECT COUNT(*) AS n FROM players').first();
   return json({
@@ -359,13 +470,11 @@ async function deck(url, env) {
       .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_items
         WHERE patch = ? AND tier IN (${inList(tiers)}) AND unit IN (${inList(ids)}) GROUP BY unit, item ORDER BY n DESC`)
       .bind(patch, ...tiers, ...ids).all()).results;
-    // 사용률을 계산할 챔피언 전체 판 수
-    const games = Object.fromEntries((await env.DB
-      .prepare(`SELECT id, SUM(games) AS games FROM t_units WHERE patch = ? AND tier IN (${inList(tiers)}) AND id IN (${inList(ids)}) GROUP BY id`)
-      .bind(patch, ...tiers, ...ids).all()).results.map(r => [r.id, r.games]));
+    // 아이템 이름 '' 줄 = 아이템 기록을 모은 뒤 그 챔피언이 나온 판 수 (사용률의 분모)
     for (const r of rows) {
-      const u = unitItems[r.unit] || (unitItems[r.unit] = { games: games[r.unit] || 0, items: [] });
-      if (u.items.length < 5) u.items.push({ id: r.item, n: r.n, place_sum: r.place_sum });
+      const u = unitItems[r.unit] || (unitItems[r.unit] = { games: 0, items: [] });
+      if (r.item === '') u.games = r.n;
+      else if (u.items.length < 5) u.items.push({ id: r.item, n: r.n, place_sum: r.place_sum });
     }
   }
   return json({
@@ -383,6 +492,19 @@ async function deck(url, env) {
   }, 200, 120);
 }
 
+/* ---------- 첫 화면용 미리 만든 순위 (KV) ---------- */
+
+// 사이트가 처음 여는 주소(지금 패치, 다이아몬드 이상)와 똑같은 주소를 열쇠로 저장
+const SNAP_TIERS = TIERS.slice(0, TIERS.indexOf('DIAMOND') + 1).join(',');
+const SNAP_PATHS = ['decks', 'units', 'items'].map(type => `/api/stats?type=${type}&tiers=${SNAP_TIERS}`);
+
+async function saveSnapshots(env) {
+  for (const path of SNAP_PATHS) {
+    const res = await stats(new URL('https://x' + path), env);
+    if (res.status === 200) await env.SNAP.put(path, await res.text());
+  }
+}
+
 /* ---------- 통계 수집 (cron) ---------- */
 
 async function collect(env) {
@@ -390,6 +512,11 @@ async function collect(env) {
   try {
     await collectOnce(env, now);
     await setMeta(env, 'last_error', '').run();
+    // 10분마다 첫 화면 순위를 미리 만들어 KV에 저장 (KV 무료 쓰기 한도: 하루 1000번 → 하루 432번)
+    if (env.SNAP && Math.floor(now / 60e3) % 10 === 0) {
+      env.step = 'snapshot';
+      await saveSnapshots(env);
+    }
   } catch (e) {
     // 어디서 났는지 알 수 있게 단계와 호출 위치 일부도 남김
     const where = String(e.stack || '').split('\n').slice(1, 4).map(s => s.trim()).join(' < ');
@@ -409,6 +536,8 @@ async function cleanup(env, now) {
   if (now - at < 6 * 3600e3) return false;
   const set = Number(await getMeta(env, 'tft_set')) || 0;
   const stmts = [env.DB.prepare('DELETE FROM seen WHERE created < ?').bind(now - SEEN_KEEP_DAYS * 86400e3)];
+  // 전적검색용 게임 기록은 14일 보관
+  stmts.push(env.DB.prepare('DELETE FROM match_cache WHERE created < ?').bind(now - 14 * 86400e3));
   if (set) {
     // 패치 이름이 "18.5c"처럼 세트 번호로 시작하므로, 세트 번호가 지금보다 작은 패치를 골라 지움
     const patches = (await env.DB.prepare('SELECT DISTINCT patch FROM t_patches UNION SELECT DISTINCT patch FROM deck_examples').all()).results
@@ -447,9 +576,26 @@ async function collectRange(env) {
   return current;
 }
 
+// 덱 규칙 번호: 메인 캐리·리롤 판단 방식을 바꾸면 올림 → 다음 수집 때 덱 통계를 지우고 다시 쌓음
+// 2: 캐리 = 딜러 아이템 수 + 저코스트 3성 보너스, 리롤 = 메인 캐리가 1~3코스트 3성일 때
+const DECK_RULE = 2;
+async function resetDecksIfRuleChanged(env) {
+  if (Number(await getMeta(env, 'deck_rule')) === DECK_RULE) return false;
+  await env.DB.batch([
+    ...['t_decks', 't_deck_units', 't_deck_unit_items', 'deck_examples'].map(t => env.DB.prepare(`DELETE FROM ${t}`)),
+    setMeta(env, 'deck_rule', DECK_RULE),
+  ]);
+  // 첫 화면용으로 미리 만들어 둔 순위도 지움 (예전 덱 이름이 남지 않게)
+  if (env.SNAP) for (const path of SNAP_PATHS) await env.SNAP.delete(path);
+  return true;
+}
+
 async function collectOnce(env, now) {
   const r = ROUTES[env.STATS_REGION || 'kr'];
   const perRun = parseInt(env.MATCHES_PER_RUN || '12', 10);
+
+  // 덱을 나누는 규칙이 바뀌었으면 덱 통계를 한 번 지우고 새 규칙으로 다시 쌓음 (그 회차는 지우기만)
+  if (await resetDecksIfRuleChanged(env)) return;
 
   // 6시간마다 오래된 기록 정리 (그 회차는 정리만)
   if (await cleanup(env, now)) return;
@@ -553,13 +699,17 @@ function addMatch(agg, m, patchState) {
     const units = p.units || [];
     const counted = new Set();
     for (const u of units) {
-      if (!counted.has(u.character_id)) {
+      const first = !counted.has(u.character_id);
+      if (first) {
         counted.add(u.character_id);
         bump(a.units, u.character_id, place, u.tier === 3 ? 1 : 0);
       }
       for (const item of u.itemNames || []) bump(a.items, item, place, 0);
-      // 챔피언별 아이템: 같은 아이템을 두 개 들어도 한 번만 셈 (사용률이 100%를 넘지 않게)
-      for (const item of new Set(u.itemNames || [])) {
+      // 챔피언별 아이템: 같은 아이템을 두 개 들어도 한 번만 셈 (사용률이 100%를 넘지 않게).
+      // 아이템 이름 '' 줄은 그 챔피언이 나온 판 수 (사용률의 분모. 아이템 기록을 모은 뒤부터만 세어야 맞음)
+      const itemKeys = new Set(u.itemNames || []);
+      if (first) itemKeys.add('');
+      for (const item of itemKeys) {
         const k = u.character_id + '\n' + item;
         let ui = a.unitItems.get(k);
         if (!ui) a.unitItems.set(k, ui = { unit: u.character_id, item, n: 0, place_sum: 0 });
@@ -575,9 +725,11 @@ function addMatch(agg, m, patchState) {
     s.level += p.level || 0;
     // 몇 렙 덱인지: 최종 레벨 (7 이하 / 8 / 9 / 10)
     s.lv[Math.min(10, Math.max(7, p.level || 7)) - 7]++;
-    // 리롤덱인지: 1·2·3코스트 챔피언 중 3성이 있었는지 (보드마다 코스트별 1번만 셈)
-    const threeCosts = new Set(units.filter(u => u.tier === 3).map(u => RARITY_COST[u.rarity]).filter(c => c && c <= 3));
-    threeCosts.forEach(c => { s.three[c - 1]++; });
+    // 리롤덱인지: 메인 캐리가 1·2·3코스트 3성이면 그 코스트의 리롤 (다른 챔피언의 3성은 세지 않음)
+    if (d.carry && d.carry.tier === 3) {
+      const c = RARITY_COST[d.carry.rarity];
+      if (c && c <= 3) s.three[c - 1]++;
+    }
     // 덱 상세용: 이 덱에서 챔피언마다 들어간 판 수·등수·별, 든 아이템 (같은 챔피언 여러 개면 한 번만 셈)
     const inDeck = new Set();
     for (const u of units) {
@@ -623,21 +775,35 @@ function bump(map, id, place, extra, sample) {
   return s;
 }
 
-// 덱 = 가장 많이 쌓은 특성 + 아이템을 가장 많이 든 캐리
+// 메인 캐리 점수: 딜러 아이템 수 + 저코스트 3성 보너스.
+// 탱커 아이템·상징·재료·도적의 장갑은 딜러 아이템으로 세지 않음 (상징을 든 리롤 캐리가
+// 딜템 3개를 든 4코스트 2성에게 밀리던 문제). 1~3코스트 3성은 리롤덱의 캐리일 가능성이 커서 +1.5
+const TANK_ITEM = /Warmog|Bramble|Gargoyle|DragonsClaw|Redemption|FrozenHeart|SpectralGauntlet|NightHarvester|AdaptiveHelm|Crownguard|TitansResolve|Evenshroud|SteadfastHeart|SunfireCape|SpiritVisage|ProtectorsVow|IonicSpark|Moonstone|Zephyr|ZekesHerald|Chalice|Locket|Shroud/i;
+const NOT_CARRY_ITEM = /Emblem|Component_|ThiefsGloves|Spatula|FryingPan/i;
+function carryScore(u) {
+  const items = u.itemNames || [];
+  const dmg = items.filter(i => !TANK_ITEM.test(i) && !NOT_CARRY_ITEM.test(i)).length;
+  const cost = RARITY_COST[u.rarity] || 5;
+  return dmg + (u.tier === 3 && cost <= 3 && items.length >= 2 ? 1.5 : 0);
+}
+
+// 덱 = 가장 많이 쌓은 특성 + 메인 캐리 (carryScore가 가장 높은 챔피언, 2점 이상일 때)
 function deckOf(p) {
   const traits = (p.traits || []).filter(t => t.tier_current > 0 && t.num_units > 1);
   if (!traits.length) return null;
   traits.sort((a, b) => (b.num_units - a.num_units) || (b.style - a.style));
   const units = p.units || [];
-  const carry = units.slice().sort((a, b) =>
-    ((b.itemNames || []).length - (a.itemNames || []).length) || (b.rarity - a.rarity) || (b.tier - a.tier))[0];
-  const carryId = carry && (carry.itemNames || []).length >= 2 ? carry.character_id : '-';
+  const ranked = units.map(u => ({ u, score: carryScore(u) })).sort((a, b) =>
+    (b.score - a.score) || (b.u.tier - a.u.tier) || ((b.u.rarity || 0) - (a.u.rarity || 0)));
+  const carry = ranked[0] && ranked[0].score >= 2 ? ranked[0].u : null;
+  const carryId = carry ? carry.character_id : '-';
   // 켜진 시너지: 단계가 높은 순, 같으면 인원이 많은 순 (화면에 아이콘과 숫자로 보여 줌)
   const active = (p.traits || []).filter(t => t.tier_current > 0)
     .sort((a, b) => (b.style - a.style) || (b.num_units - a.num_units))
     .map(t => ({ id: t.name, n: t.num_units, style: t.style }));
   return {
     id: `${traits[0].name}|${carryId}`,
+    carry,
     sample: JSON.stringify(units.slice().sort((a, b) => b.rarity - a.rarity).map(u => u.character_id)),
     traits: JSON.stringify(active),
   };
