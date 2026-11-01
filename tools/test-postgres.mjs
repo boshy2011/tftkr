@@ -73,6 +73,7 @@ ok(s.matches === 2, `모은 게임 수: ${s.matches}`);
 const d0 = s.rows[0];
 ok(d0 && d0.games === 16 && d0.lv9 === 4 && d0.s2 === 16, `덱 통계 합산: games=${d0?.games} lv9=${d0?.lv9} s2=${d0?.s2}`);
 ok(typeof d0.games === 'number', '숫자가 문자열이 아니라 숫자로 옴');
+ok(JSON.parse(d0.traits || '[]')[0]?.id === 'TFT18_Brawler', `덱 시너지 저장: ${d0.traits}`);
 
 const u = await read(await w.stats(new URL('https://x/api/stats?type=units&tiers=DIAMOND,MASTER'), env));
 ok(u.rows.length === 2 && u.rows.find(r => r.id === 'TFT18_Sett').three_star === 16, `챔피언 통계와 3성: ${JSON.stringify(u.rows.map(r => [r.id, r.games, r.three_star]))}`);

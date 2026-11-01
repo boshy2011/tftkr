@@ -289,6 +289,25 @@
     return '<span class="trait" style="--tb:' + (STYLE_BG[t.style] || 'var(--line)') + '" title="' + esc(info.name + ' ' + t.n) + '">' +
       img(info.img, '', info.name + ' ' + t.n) + '</span>';
   }
+  // 덱 목록용: 켜진 시너지 아이콘 + 인원 수 (단계 높은 순으로 max개)
+  // 시너지 정렬: 2명 이상 시너지가 먼저(단계 높은 순, 인원 많은 순), 챔피언 1명짜리 고유 시너지는 뒤로
+  const sortTraits = traits => traits.slice().sort((a, b) => ((b.n > 1) - (a.n > 1)) || (b.style - a.style) || (b.n - a.n));
+  function traitChips(traits, max) {
+    // 목록에는 고유 시너지(1명)는 빼고 보여 줌
+    const list = sortTraits(traits || []).filter(t => t.n > 1);
+    if (!list.length) return '';
+    // 아이콘 + 이름 + 인원 수를 단계 색 테두리의 알약 모양으로
+    return '<div class="tchips">' + list.slice(0, max).map(t =>
+      '<span class="tchip" style="--tb:' + (STYLE_BG[t.style] || 'var(--line)') + '">' + traitIcon(t) +
+      '<span>' + esc(trait(t.id).name) + '</span><b>' + t.n + '</b></span>').join('') + '</div>';
+  }
+  // 덱 상세용: 시너지 이름까지 보여 주는 목록
+  function traitList(traits) {
+    return '<div class="tlist">' + sortTraits(traits).map(t => {
+      const info = trait(t.id);
+      return '<div class="tl-row">' + traitIcon(t) + '<span>' + esc(info.name) + '</span><b>' + t.n + '</b></div>';
+    }).join('') + '</div>';
+  }
   function unitCard(u) {
     const info = champ(u.id), cost = RARITY_COST[u.rarity] || info.cost || 1;
     return '<div class="unit"><span class="stars" style="--sc:' + (STAR_COLOR[u.star] || 'var(--muted)') + '">' + '★'.repeat(u.star || 1) + '</span>' +
@@ -331,7 +350,6 @@
   };
   const MIN_GAMES = [10, 50, 100];
   // 덱 운영 방식: 최종 보드에 1·2·3코스트 3성이 자주 있으면 리롤덱, 아니면 최종 레벨로 8렙·9렙 덱
-  const DECK_STYLES = [['all', '전체'], ['r1', '1코 리롤'], ['r2', '2코 리롤'], ['r3', '3코 리롤'], ['l8', '8렙'], ['l9', '9렙']];
   const STYLE_LABEL = { r1: '1코 리롤', r2: '2코 리롤', r3: '3코 리롤', l7: '7렙', l8: '8렙', l9: '9렙' };
   function deckStyle(r) {
     const lv = [r.lv7, r.lv8, r.lv9, r.lv10].map(n => n || 0);
@@ -352,7 +370,7 @@
   Object.keys(VIEWS).forEach(k => {
     // 최소 판수 조건은 덱 순위에만 있음 (10/50/100판), 다른 순위는 판수로 거르지 않음
     const min = k === 'decks' ? load('tft.min.decks', 10) : 0;
-    view[k] = { data: null, patch: '', sort: 'avg', min: MIN_GAMES.includes(min) || !min ? min : 10, q: '', cost: 0, cat: load('tft.itemcat', 'normal'), style: 'all', loading: false, open: new Set(), details: {} };
+    view[k] = { data: null, patch: '', sort: 'avg', min: MIN_GAMES.includes(min) || !min ? min : 10, q: '', cost: 0, cat: load('tft.itemcat', 'normal'), loading: false, open: new Set(), details: {} };
   });
 
   // 랭크 티어 필터 (모든 순위 페이지가 같은 값을 씀). 체크한 티어들의 게임을 합쳐서 보여 줌
@@ -469,7 +487,9 @@
         const t = trait(traitId), c = carryId && carryId !== '-' ? champ(carryId) : null;
         let sample = [];
         try { sample = JSON.parse(r.sample || '[]'); } catch (e) {}
-        Object.assign(o, { name: t.name + (c ? ' · ' + c.name : ''), trait: t, carry: c, sample, style: deckStyle(r) });
+        let traits = [];
+        try { traits = JSON.parse(r.traits || '[]'); } catch (e) {}
+        Object.assign(o, { name: t.name + (c ? ' · ' + c.name : ''), trait: t, carry: c, sample, traits, style: deckStyle(r) });
       }
       return o;
     });
@@ -477,7 +497,6 @@
     if (k === 'items') rows = rows.filter(r => { const c = itemCat(r.id); return c && (v.cat === 'all' || c === v.cat); });
     if (v.q) rows = rows.filter(r => r.name.toLowerCase().includes(v.q.toLowerCase()));
     if (k === 'champs' && v.cost) rows = rows.filter(r => r.cost === v.cost);
-    if (k === 'decks' && v.style !== 'all') rows = rows.filter(r => r.style === v.style);
     const dir = { avg: 1, top4: -1, win: -1, games: -1, three: -1 }[v.sort] || 1;
     rows.sort((a, b) => dir * (a[v.sort] - b[v.sort]) || (b.games - a.games));
     return rows;
@@ -505,8 +524,6 @@
         '<button type="button" data-cost="' + c + '" aria-pressed="' + (v.cost === c) + '"' + (c ? ' style="--tc:' + COST_VAR(c) + '"' : '') + '>' + (c ? c + '코' : '전체') + '</button>').join('') + '</div>' : '') +
       (k === 'items' ? '<div class="cost-filter sv-filters">' + ITEM_CATS.map(c =>
         '<button type="button" data-cat="' + c[0] + '" aria-pressed="' + (v.cat === c[0]) + '">' + c[1] + '</button>').join('') + '</div>' : '') +
-      (k === 'decks' ? '<div class="cost-filter sv-filters">' + DECK_STYLES.map(c =>
-        '<button type="button" data-style="' + c[0] + '" aria-pressed="' + (v.style === c[0]) + '">' + c[1] + '</button>').join('') + '</div>' : '') +
       '<div class="scroll" id="svtbl-' + k + '"></div>' +
       '<div class="hint">평균 등수가 낮을수록 좋아요 (1~8등). 게임 수가 적으면 숫자가 크게 흔들려요.</div>' +
       '</div>';
@@ -524,7 +541,6 @@
     }));
     pick('data-cost', c => { v.cost = Number(c); });
     pick('data-cat', c => { v.cat = c; save('tft.itemcat', c); });
-    pick('data-style', c => { v.style = c; });
   }
 
   // 순위 표만 다시 그림 (검색·정렬·필터를 바꿀 때)
@@ -536,7 +552,7 @@
 
     let h = '<table class="stat-table"><thead><tr>' +
         '<th class="l" style="text-align:center">#</th>' + (k === 'decks' ? '<th class="l">유형</th>' : '') + '<th class="l">' + VIEWS[k].noun + '</th>' +
-        (k === 'decks' ? '<th class="l">자주 나온 구성</th>' : '') +
+        (k === 'decks' ? '<th class="l">자주 나온 구성 · 시너지</th>' : '') +
         th('avg', '평균 등수') + th('top4', '순방률') + th('win', '1등률') + (k === 'champs' ? th('three', '3성률') : '') + th('games', '게임 수') +
       '</tr></thead><tbody>';
 
@@ -557,7 +573,8 @@
         // 덱 유형 (1코·2코·3코 리롤, 8렙, 9렙): 운영 정보가 쌓이기 전에는 "집계 중"
         (k === 'decks' ? '<td class="l">' + (r.style ? '<span class="style-tag ' + r.style + '">' + STYLE_LABEL[r.style] + '</span>' : '<span class="style-wait">집계 중</span>') + '</td>' : '') +
         '<td class="l">' + nameCell + '</td>' +
-        (k === 'decks' ? '<td class="l">' + miniUnits(r.sample.slice(0, 10).map(id => ({ id, rarity: null }))) + '</td>' : '') +
+        // 구성(챔피언) 아래 줄에 켜진 시너지
+        (k === 'decks' ? '<td class="l">' + miniUnits(r.sample.slice(0, 10).map(id => ({ id, rarity: null }))) + traitChips(r.traits, 8) + '</td>' : '') +
         '<td class="' + avgCls + '"><b>' + r.avg.toFixed(2) + '</b></td><td>' + pct(r.top4) + '</td><td>' + pct(r.win) + '</td>' +
         (k === 'champs' ? '<td>' + pct(r.three) + '</td>' : '') +
         '<td>' + r.games.toLocaleString() + (k === 'decks' ? ' <span class="chev">' + (open ? '▴' : '▾') + '</span>' : '') + '</td></tr>';
@@ -669,31 +686,23 @@
     const max = Math.max(1, ...d.hist);
     let h = '<div class="dd">';
 
+    // 시너지 (등수 분포 위, 같은 칸). 저장된 게 없으면 1~2등 보드 예시의 시너지로 보여 줌
+    let traits = [];
+    try { traits = JSON.parse(d.traits || '[]'); } catch (e) {}
+    if (!traits.length && d.examples && d.examples[0]) {
+      traits = d.examples[0].traits.slice().sort((a, b) => (b.style - a.style) || (b.n - a.n));
+    }
+    h += '<div class="dd-block">';
+    if (traits.length) h += '<h3>시너지</h3>' + traitList(traits);
+
     // 등수 분포
-    h += '<div class="dd-block"><h3>등수 분포</h3>';
+    h += '<h3' + (traits.length ? ' style="margin-top:22px"' : '') + '>등수 분포</h3>';
     if (total) {
       h += '<div class="hist">' + d.hist.map((n, i) =>
         '<div><span>' + Math.round(n / total * 100) + '%</span><i style="height:' + Math.max(2, Math.round(n / max * 64)) + 'px;--hc:' + placeColor(i + 1) + '"></i><b>' + (i + 1) + '등</b></div>').join('') + '</div>' +
         '<div class="hint">최근 ' + total.toLocaleString() + '판 기준 · 평균 레벨 ' + (d.level_sum / total).toFixed(1) + '</div>';
     } else {
       h += '<div class="hint">등수 분포는 지금부터 모으기 시작했어요. 조금 뒤에 다시 보세요.</div>';
-    }
-
-    // 운영: 최종 레벨 비율과 코스트별 3성 비율 (등수 분포 아래, 같은 칸)
-    const lv = d.levels || [0, 0, 0, 0];
-    const lvTotal = lv.reduce((a, b) => a + b, 0);
-    const style = deckStyle({ lv7: lv[0], lv8: lv[1], lv9: lv[2], lv10: lv[3], s1: d.three[0], s2: d.three[1], s3: d.three[2] });
-    h += '<h3 style="margin-top:22px">운영' + (style ? ' <span class="style-tag ' + style + '">' + STYLE_LABEL[style] + '</span>' : '') + '</h3>';
-    if (lvTotal) {
-      const pct = n => Math.round(n / lvTotal * 100) + '%';
-      const bar = (label, n) => '<div class="ops-row"><span>' + label + '</span><i><b style="width:' + pct(n) + '"></b></i><em>' + pct(n) + '</em></div>';
-      h += '<div class="ops"><div class="ops-col"><div class="ops-title">최종 레벨</div>' +
-        bar('7 이하', lv[0]) + bar('8', lv[1]) + bar('9', lv[2]) + bar('10', lv[3]) + '</div>' +
-        '<div class="ops-col"><div class="ops-title">3성이 있었던 판</div>' +
-        bar('1코', d.three[0]) + bar('2코', d.three[1]) + bar('3코', d.three[2]) + '</div></div>' +
-        '<div class="hint">최근 ' + lvTotal.toLocaleString() + '판 기준. 1~3코스트 3성이 자주 나오면 리롤덱, 아니면 끝난 레벨로 8렙·9렙 덱으로 나눠요.</div>';
-    } else {
-      h += '<div class="hint">레벨·3성 정보는 지금부터 모으기 시작했어요. 조금 뒤에 다시 보세요.</div>';
     }
     h += '</div>';
 

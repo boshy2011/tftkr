@@ -244,6 +244,16 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .cost-filter { display: flex; gap: 4px; }
 
 /* 덱 운영 방식 표시 (리롤·레벨) */
+/* 덱 시너지: 목록은 아이콘 + 숫자, 상세는 이름까지 */
+.tchips { display: flex; flex-wrap: wrap; gap: 3px 6px; margin-top: 5px; }
+.tchip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 1px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); box-shadow: inset 3px 0 0 var(--tb); font-family: var(--body); font-size: 12px; white-space: nowrap; }
+.tchip .trait { width: 20px; height: 20px; border-radius: 999px; }
+.tchip .trait img { width: 14px; height: 14px; }
+.tchip span:not(.trait) { color: var(--ink); }
+.tchip b { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.tlist { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; max-width: 520px; }
+.tl-row { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.tl-row b { font-family: var(--mono); }
 .style-wait { font-family: var(--body); font-size: 11px; color: var(--muted); white-space: nowrap; }
 .style-tag { display: inline-block; font-family: var(--body); font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--sc); color: var(--sc); vertical-align: middle; white-space: nowrap; }
 .style-tag.r1 { --sc: var(--t1); }
@@ -251,12 +261,6 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .style-tag.r3 { --sc: var(--t3); }
 .style-tag.l7, .style-tag.l8 { --sc: var(--t4); }
 .style-tag.l9 { --sc: var(--t5); }
-.ops { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; width: 100%; max-width: 520px; }
-.ops-title { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
-.ops-row { display: grid; grid-template-columns: 44px 1fr 38px; gap: 6px; align-items: center; font-size: 12px; margin-bottom: 4px; }
-.ops-row i { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
-.ops-row i b { display: block; height: 100%; background: var(--cool); border-radius: 4px; }
-.ops-row em { font-style: normal; font-family: var(--mono); color: var(--muted); text-align: right; }
 
 /* 증강 도감: 등급 색 (실버·골드·프리즘) */
 .aug-head { display: flex; align-items: baseline; gap: 8px; margin: 18px 0 10px; padding-left: 10px; border-left: 4px solid var(--ag); }
@@ -429,7 +433,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="app.js?v=20261101-29"></script>
+<script src="app.js?v=20261101-35"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);

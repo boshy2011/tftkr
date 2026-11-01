@@ -267,7 +267,7 @@ const STAT_TABLES = {
   units: { table: 't_units', extra: ', SUM(three_star) AS three_star' },
   items: { table: 't_items', extra: '' },
   augments: { table: 't_augments', extra: '' },
-  decks: { table: 't_decks', extra: ', MAX(sample) AS sample, ' + ['lv7', 'lv8', 'lv9', 'lv10', 's1', 's2', 's3'].map(c => `SUM(${c}) AS ${c}`).join(', ') },
+  decks: { table: 't_decks', extra: ', MAX(sample) AS sample, MAX(traits) AS traits, ' + ['lv7', 'lv8', 'lv9', 'lv10', 's1', 's2', 's3'].map(c => `SUM(${c}) AS ${c}`).join(', ') },
 };
 
 async function stats(url, env) {
@@ -285,12 +285,28 @@ async function stats(url, env) {
     .prepare(`SELECT id, SUM(games) AS games, SUM(place_sum) AS place_sum, SUM(top4) AS top4, SUM(wins) AS wins${t.extra}
       FROM ${t.table} WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY id HAVING SUM(games) >= 3 ORDER BY games DESC LIMIT 500`)
     .bind(patch, ...tiers).all()).results;
+  if (t.table === 't_decks') await fillDeckTraits(env, patch, rows);
   const info = patches.find(p => p.patch === patch) || {};
   // 티어 고르는 목록에 보여 줄, 이 패치의 티어별 게임 수
   const tierCounts = Object.fromEntries((await env.DB
     .prepare('SELECT tier, SUM(matches) AS n FROM t_patches WHERE patch = ? GROUP BY tier')
     .bind(patch).all()).results.map(r => [r.tier, r.n]));
   return json({ patch, tier, tierCounts, patches, matches: info.matches || 0, updated: info.updated || null, region: env.STATS_REGION || 'kr', rows }, 200, 120);
+}
+
+// 시너지를 저장하기 전에 모인 덱은 비어 있어서, 그 덱의 1~2등 보드 예시에서 시너지를 가져와 채움
+async function fillDeckTraits(env, patch, rows) {
+  const missing = rows.filter(r => !r.traits).map(r => r.id);
+  if (!missing.length) return;
+  const boards = (await env.DB
+    .prepare(`SELECT DISTINCT ON (deck) deck, board FROM deck_examples WHERE patch = ? AND deck IN (${inList(missing)}) ORDER BY deck, placement`)
+    .bind(patch, ...missing).all()).results;
+  const byDeck = new Map(boards.map(b => {
+    let traits = [];
+    try { traits = JSON.parse(b.board).traits || []; } catch (e) {}
+    return [b.deck, JSON.stringify(traits.slice().sort((x, y) => (y.style - x.style) || (y.n - x.n)))];
+  }));
+  rows.forEach(r => { if (!r.traits && byDeck.has(r.id)) r.traits = byDeck.get(r.id); });
 }
 
 async function status(env) {
@@ -316,7 +332,7 @@ async function deck(url, env) {
   if (!patch || !id) throw httpError(400, 'bad_query');
   const tiers = tiersFrom(url);
   const row = await env.DB
-    .prepare(`SELECT SUM(games) AS games, SUM(place_sum) AS place_sum, SUM(top4) AS top4, SUM(wins) AS wins, MAX(sample) AS sample, SUM(level_sum) AS level_sum,
+    .prepare(`SELECT SUM(games) AS games, SUM(place_sum) AS place_sum, SUM(top4) AS top4, SUM(wins) AS wins, MAX(sample) AS sample, MAX(traits) AS traits, SUM(level_sum) AS level_sum,
       SUM(p1) AS p1, SUM(p2) AS p2, SUM(p3) AS p3, SUM(p4) AS p4, SUM(p5) AS p5, SUM(p6) AS p6, SUM(p7) AS p7, SUM(p8) AS p8, ${OPS_SUM}
       FROM t_decks WHERE patch = ? AND id = ? AND tier IN (${inList(tiers)})`)
     .bind(patch, id, ...tiers).first();
@@ -332,6 +348,7 @@ async function deck(url, env) {
     levels: [row.lv7, row.lv8, row.lv9, row.lv10].map(n => n || 0),
     three: [row.s1, row.s2, row.s3].map(n => n || 0),
     sample: row.sample,
+    traits: row.traits,
     examples,
   }, 200, 120);
 }
@@ -500,6 +517,7 @@ function addMatch(agg, m, patchState) {
     const d = deckOf(p);
     if (!d) continue;
     const s = bump(a.decks, d.id, place, 0, d.sample);
+    if (!s.traits) s.traits = d.traits;
     s.hist[place - 1]++;
     s.level += p.level || 0;
     // 몇 렙 덱인지: 최종 레벨 (7 이하 / 8 / 9 / 10)
@@ -540,9 +558,14 @@ function deckOf(p) {
   const carry = units.slice().sort((a, b) =>
     ((b.itemNames || []).length - (a.itemNames || []).length) || (b.rarity - a.rarity) || (b.tier - a.tier))[0];
   const carryId = carry && (carry.itemNames || []).length >= 2 ? carry.character_id : '-';
+  // 켜진 시너지: 단계가 높은 순, 같으면 인원이 많은 순 (화면에 아이콘과 숫자로 보여 줌)
+  const active = (p.traits || []).filter(t => t.tier_current > 0)
+    .sort((a, b) => (b.style - a.style) || (b.num_units - a.num_units))
+    .map(t => ({ id: t.name, n: t.num_units, style: t.style }));
   return {
     id: `${traits[0].name}|${carryId}`,
     sample: JSON.stringify(units.slice().sort((a, b) => b.rarity - a.rarity).map(u => u.character_id)),
+    traits: JSON.stringify(active),
   };
 }
 
@@ -572,9 +595,10 @@ async function save(env, agg, done, now, patchState, tier) {
       [...a.augments].map(([id, s]) => [patch, tier, id, s.games, s.place_sum, s.top4, s.wins]),
       `ON CONFLICT(patch, tier, id) DO UPDATE SET ${addTo('t_augments')}`));
     const deckCols = ['level_sum', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', ...OPS_COLS];
-    stmts.push(...bulkInsert(db, `INSERT INTO t_decks (patch, tier, id, ${STAT}, sample, ${deckCols.join(', ')})`, 8 + deckCols.length,
-      [...a.decks].map(([id, s]) => [patch, tier, id, s.games, s.place_sum, s.top4, s.wins, s.sample, s.level, ...s.hist, ...s.lv, ...s.three]),
-      `ON CONFLICT(patch, tier, id) DO UPDATE SET ${addTo('t_decks')}, ${deckCols.map(c => `${c} = t_decks.${c} + excluded.${c}`).join(', ')}`));
+    // 시너지는 처음 본 보드 것을 저장 (예전 줄은 비어 있으면 채움)
+    stmts.push(...bulkInsert(db, `INSERT INTO t_decks (patch, tier, id, ${STAT}, sample, traits, ${deckCols.join(', ')})`, 9 + deckCols.length,
+      [...a.decks].map(([id, s]) => [patch, tier, id, s.games, s.place_sum, s.top4, s.wins, s.sample, s.traits, s.level, ...s.hist, ...s.lv, ...s.three]),
+      `ON CONFLICT(patch, tier, id) DO UPDATE SET ${addTo('t_decks')}, traits = COALESCE(t_decks.traits, excluded.traits), ${deckCols.map(c => `${c} = t_decks.${c} + excluded.${c}`).join(', ')}`));
     // 덱마다 예시 보드는 6개까지만 (이미 6개면 아무것도 쓰지 않음). 한 회차에 최대 20개만 시도
     for (const e of a.examples.slice(0, 20)) {
       stmts.push(db.prepare('INSERT INTO deck_examples (patch, deck, placement, level, board, created) SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS INTEGER), CAST(? AS INTEGER), CAST(? AS TEXT), CAST(? AS BIGINT) WHERE (SELECT COUNT(*) FROM deck_examples WHERE patch = ? AND deck = ?) < 6')
