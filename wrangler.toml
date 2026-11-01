@@ -23,6 +23,7 @@ crons = ["* * * * *"]
 
 [vars]
 STATS_REGION = "kr"
-MATCHES_PER_RUN = "30"
+# 한 회차(1분)에 쓰는 Riot 요청 수. 새 게임이 적으면 같은 티어의 다음 사람으로 넘어가 채움
+MATCHES_PER_RUN = "28"
 
 # Riot API 키는 여기에 쓰지 말고 `npx wrangler secret put RIOT_API_KEY` 로 넣으세요

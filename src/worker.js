@@ -397,11 +397,8 @@ async function collectOnce(env, now) {
     return;
   }
 
-  // 2분마다 티어를 돌아가며 그 티어 플레이어 한 명의 게임을 가져옴
+  // 2분마다 티어를 돌아가며 그 티어 플레이어들의 게임을 가져옴
   const tier = TIERS[Math.floor(now / 120000) % TIERS.length];
-  const next = await env.DB.prepare('SELECT puuid FROM players WHERE tier = ? ORDER BY checked ASC LIMIT 1').bind(tier).first();
-  if (!next) return;
-  await env.DB.prepare('UPDATE players SET checked = ? WHERE puuid = ?').bind(now, next.puuid).run();
 
   // 짝수 분에는 최신 게임, 홀수 분에는 아직 덜 모인 지난 패치 기간의 게임을 가져옴
   let range = '';
@@ -412,25 +409,35 @@ async function collectOnce(env, now) {
     const i = PATCHES.findIndex((p, i) => i < PATCHES.length - 1 && setOf(p.patch) >= curSet && (have[p.patch] || 0) < backfillTarget(i));
     if (i >= 0) range = `&startTime=${Math.floor(PATCHES[i].from / 1000)}&endTime=${Math.floor(PATCHES[i + 1].from / 1000)}`;
   }
-  const ids = await riot(env, `https://${r.regional}.api.riotgames.com/tft/match/v1/matches/by-puuid/${next.puuid}/ids?count=${perRun}${range}`);
-  if (!ids.length) return;
-  const seen = new Set((await env.DB
-    .prepare(`SELECT id FROM seen WHERE id IN (${ids.map(() => '?').join(',')})`)
-    .bind(...ids).all()).results.map(x => x.id));
-  const fresh = ids.filter(id => !seen.has(id)).slice(0, perRun);
-  if (!fresh.length) return;
-
+  // 한 회차에 Riot 요청을 perRun번까지 씀 (키 한도: 2분에 100번, 나머지는 전적검색용).
+  // 한 사람에게서 새 게임이 적으면 같은 티어의 다음 사람으로 넘어가서 채움
   const patch = await tftPatch(env);
   const agg = new Map();
   const done = [];
-  for (const id of fresh) {
-    try {
-      addMatch(agg, await riot(env, `https://${r.regional}.api.riotgames.com/tft/match/v1/matches/${id}`), patch);
-      done.push(id);
-    } catch (e) {
-      if (e.code === 'rate_limited' || e.code === 'bad_key') throw e;
+  let budget = perRun;
+  for (let people = 0; budget > 1 && people < 6; people++) {
+    const next = await env.DB.prepare('SELECT puuid FROM players WHERE tier = ? ORDER BY checked ASC LIMIT 1').bind(tier).first();
+    if (!next) break;
+    await env.DB.prepare('UPDATE players SET checked = ? WHERE puuid = ?').bind(now, next.puuid).run();
+    budget--;
+    const ids = await riot(env, `https://${r.regional}.api.riotgames.com/tft/match/v1/matches/by-puuid/${next.puuid}/ids?count=30${range}`);
+    if (!ids.length) continue;
+    const seen = new Set((await env.DB
+      .prepare(`SELECT id FROM seen WHERE id IN (${ids.map(() => '?').join(',')})`)
+      .bind(...ids).all()).results.map(x => x.id));
+    // 같은 회차에 앞사람과 같은 게임이면 건너뜀 (한 판에 두 번 세지 않게)
+    const fresh = ids.filter(id => !seen.has(id) && !done.includes(id)).slice(0, budget);
+    for (const id of fresh) {
+      budget--;
+      try {
+        addMatch(agg, await riot(env, `https://${r.regional}.api.riotgames.com/tft/match/v1/matches/${id}`), patch);
+        done.push(id);
+      } catch (e) {
+        if (e.code === 'rate_limited' || e.code === 'bad_key') { budget = 0; break; }
+      }
     }
   }
+  env.step = 'save ' + done.length;
   await save(env, agg, done, now, patch, tier);
 }
 
