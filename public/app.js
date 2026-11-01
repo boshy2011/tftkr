@@ -416,12 +416,6 @@
     champs: { type: 'units', noun: '챔피언' },
     items: { type: 'items', noun: '아이템' },
   };
-  // 덱 순위 조건: [칸 이름, 화면 이름, 고를 값들, 값 표시, 이하(true)/이상(false)]
-  const DECK_CONDS = [
-    ['avg', '평균 등수', [3.5, 4, 4.5], x => x.toFixed(1) + '등 이하', true],
-    ['top4', '순방률', [0.5, 0.6, 0.7], x => Math.round(x * 100) + '% 이상', false],
-    ['win', '1등률', [0.1, 0.15, 0.2], x => Math.round(x * 100) + '% 이상', false],
-  ];
   // 덱 운영 방식: 최종 보드에 1·2·3코스트 3성이 자주 있으면 리롤덱, 아니면 최종 레벨로 8렙·9렙 덱
   const STYLE_LABEL = { r1: '1코 리롤', r2: '2코 리롤', r3: '3코 리롤', l7: '7렙', l8: '8렙', l9: '9렙' };
   function deckStyle(r) {
@@ -441,8 +435,7 @@
     : /Radiant/i.test(id) ? 'radiant' : /Artifact|Ornn/i.test(id) ? 'artifact' : /Emblem/i.test(id) ? 'emblem' : 'normal';
   const view = {};
   Object.keys(VIEWS).forEach(k => {
-    // cond: 덱 순위의 평균 등수·순방률·1등률 조건 (0이면 조건 없음)
-    view[k] = { data: null, patch: '', sort: 'avg', cond: { avg: 0, top4: 0, win: 0 }, q: '', cost: 0, cat: load('tft.itemcat', 'normal'), loading: false, open: new Set(), details: {} };
+    view[k] = { data: null, patch: '', sort: 'avg', q: '', cost: 0, cat: load('tft.itemcat', 'normal'), loading: false, open: new Set(), details: {} };
   });
 
   // 랭크 티어 필터 (모든 순위 페이지가 같은 값을 씀). 체크한 티어들의 게임을 합쳐서 보여 줌
@@ -588,10 +581,6 @@
       }
       return o;
     });
-    if (k === 'decks') DECK_CONDS.forEach(([key, , , , atMost]) => {
-      const x = v.cond[key];
-      if (x) rows = rows.filter(r => atMost ? r[key] <= x : r[key] >= x);
-    });
     if (k === 'items') rows = rows.filter(r => { const c = itemCat(r.id); return c && (v.cat === 'all' || c === v.cat); });
     if (v.q) rows = rows.filter(r => r.name.toLowerCase().includes(v.q.toLowerCase()));
     if (k === 'champs' && v.cost) rows = rows.filter(r => r.cost === v.cost);
@@ -613,9 +602,6 @@
       '<div class="sv-bar">' +
         tierSelect(k) +
         '<select id="svp-' + k + '" aria-label="패치">' + d.patches.map(p => '<option value="' + esc(p.patch) + '"' + (p.patch === d.patch ? ' selected' : '') + '>패치 ' + esc(p.display || p.patch) + ' · ' + p.matches.toLocaleString() + '판</option>').join('') + '</select>' +
-        (k === 'decks' ? DECK_CONDS.map(([key, label, opts, show]) =>
-          '<select data-cond="' + key + '" aria-label="' + label + '"><option value="0">' + label + ' 전체</option>' +
-          opts.map(x => '<option value="' + x + '"' + (x === v.cond[key] ? ' selected' : '') + '>' + label + ' ' + show(x) + '</option>').join('') + '</select>').join('') : '') +
         '<input type="search" id="svq-' + k + '" placeholder="' + VIEWS[k].noun + ' 이름 검색" value="' + esc(v.q) + '">' +
         '<span class="sv-info">' + region + ' ' + tierLabel() + ' · ' + d.matches.toLocaleString() + '게임 분석' + (d.updated ? ' · ' + ago(d.updated) + ' 업데이트' : '') + '</span>' +
       '</div>' +
@@ -631,7 +617,6 @@
 
     bindTierSelect(k);
     $('svp-' + k).addEventListener('change', e => showStats(k, e.target.value));
-    $('sv-' + k).querySelectorAll('[data-cond]').forEach(s => s.addEventListener('change', e => { v.cond[s.dataset.cond] = Number(e.target.value); renderTable(k); }));
     // 검색창은 그대로 두고 표만 다시 그려야 한글 입력(조합 중인 글자)이 깨지지 않음
     $('svq-' + k).addEventListener('input', e => { v.q = e.target.value; renderTable(k); });
     const pick = (attr, set) => box.querySelectorAll('[' + attr + ']').forEach(b => b.addEventListener('click', () => {
