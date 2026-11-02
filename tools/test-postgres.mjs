@@ -100,6 +100,10 @@ ok(Number(seen) === 2, `처리한 게임 기록: ${seen}개`);
 await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) VALUES ('18.5c', 'DIAMOND', $1, 'TFT18_Sett', 'TFT18_Item_BrawlerEmblem', 3, 9)", [d0.id]);
 const em = await read(await w.emblems(new URL('https://x/api/emblems?tiers=DIAMOND'), env));
 ok(em.emblems.length === 1 && em.emblems[0].uses === 3 && em.decks[d0.id] && em.decks[d0.id].games === 16, `상징 추천: ${JSON.stringify(em.emblems.map(e => [e.id, e.uses, e.decks.length]))}`);
+// 덱 상세의 추천 아이템에는 상징이 들어가지 않음
+const dd2 = await read(await w.deck(new URL(`https://x/api/deck?patch=18.5c&tiers=DIAMOND&id=${encodeURIComponent(d0.id)}&x=noemblem`), env));
+const sett2 = dd2.units.find(x => x.id === 'TFT18_Sett');
+ok(sett2.items.length === 3 && !sett2.items.some(i => /Emblem/.test(i.id)), `추천 아이템에 상징 없음: ${sett2.items.map(i => i.id.replace(/.*Item_/, '')).join(', ')}`);
 
 // 덱 묶기: 핵심 챔피언이 같은 덱은 하나로(판수 많은 덱 이름), 다른 덱은 따로
 // (서버 메모리에 60초 남는 묶음과 겹치지 않게 다른 티어 조합으로 봄)
@@ -113,7 +117,7 @@ await addDeck('TFT18_Rogue|TFT18_Zed', 5, ['TFT18_Zed', 'TFT18_Kayn']);
 await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) VALUES ('18.5c', 'MASTER', 'TFT18_Invoker|TFT18_Ahri', 'TFT18_Ahri', 'TFT18_Item_BrawlerEmblem', 8, 24)");
 const g = await read(await w.stats(new URL('https://x/api/stats?type=decks&tiers=DIAMOND,MASTER'), env));
 const merged = g.rows.find(r => r.id === d0.id);
-ok(g.rows.length === 2 && merged && merged.games === 30 && merged.ids.length === 2 && merged.lv8 === 12 + 4 + 10 && merged.five === 1 && g.rows[1].five === 0,
+ok(g.rows.length === 2 && merged && merged.games === 30 && merged.ids.length === 2 && merged.lv8 === 12 + 4 + 10 && merged.five === 1 && g.rows[1].five === 0 && merged.units.length === 2 && merged.units[0].rate === 1,
   `비슷한 덱 묶기 (핵심 5코 수 포함): ${JSON.stringify(g.rows.map(r => [r.id, r.games, r.ids, r.five]))}`);
 const em0 = merged.emblems[0];
 ok(merged.emblems.length === 1 && em0.id === 'TFT18_Item_BrawlerEmblem' && em0.rate === 0.37 && em0.holder === 'TFT18_Ahri' && em0.holderRate === 0.73,

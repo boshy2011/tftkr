@@ -444,6 +444,8 @@ async function deckGroups(env, patch, tiers, matches) {
   });
   const rate = (n, of) => Math.round(n / of * 100) / 100;
   groups.forEach(g => {
+    // 자주 나온 챔피언 순 (목록에서 덱 레벨만큼만 보여 줌)
+    g.row.units = [...g.ug].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([id, n]) => ({ id, rate: rate(n, g.row.games) }));
     // 핵심 챔피언(덱 판의 절반 이상 등장) 중 5코스트 수 → 화면에서 8렙/9렙 덱을 가르는 데 씀
     g.row.five = [...g.ug].filter(([id, n]) => n >= g.row.games * CORE_RATE && RARITY_COST[g.rarity.get(id)] === 5).length;
     g.row.stars3 = [...g.s3].filter(([, n]) => n >= g.row.games * STAR3_RATE).sort((a, b) => b[1] - a[1])
@@ -616,14 +618,15 @@ async function deck(url, env) {
   const examples = (await env.DB
     .prepare(`SELECT placement, level, board FROM deck_examples WHERE patch = ? AND deck IN (${inList(deckIds)}) ORDER BY placement ASC, created DESC LIMIT 6`)
     .bind(patch, ...deckIds).all()).results.map(e => ({ placement: e.placement, level: e.level, ...JSON.parse(e.board) }));
-  // 이 덱에 들어간 챔피언 (5% 이상 들어간 것만)과 챔피언마다 이 덱에서 많이 든 아이템 5개 (그때 등수 합 포함)
+  // 이 덱에 들어간 챔피언 (5% 이상 들어간 것만)과 챔피언마다 이 덱에서 많이 든 아이템 5개 (그때 등수 합 포함).
+  // 상징은 추천 아이템에서 뺌: 덱마다 온갖 상징 조합이 섞여 나와서 헷갈림 (상징은 덱 목록·상징 추천에서 따로 보여 줌)
   const units = (await env.DB
     .prepare(`SELECT unit AS id, MAX(rarity) AS rarity, SUM(games) AS games, SUM(place_sum) AS place_sum, SUM(top4) AS top4, SUM(s2) AS s2, SUM(s3) AS s3
       FROM t_deck_units WHERE patch = ? AND deck IN (${inList(deckIds)}) AND tier IN (${inList(tiers)}) GROUP BY unit HAVING SUM(games) * 20 >= ? ORDER BY games DESC LIMIT 20`)
     .bind(patch, ...deckIds, ...tiers, row.games).all()).results;
   if (units.length) {
     const items = (await env.DB
-      .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_unit_items WHERE patch = ? AND deck IN (${inList(deckIds)}) AND tier IN (${inList(tiers)}) GROUP BY unit, item ORDER BY n DESC`)
+      .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_unit_items WHERE patch = ? AND deck IN (${inList(deckIds)}) AND tier IN (${inList(tiers)}) AND item NOT LIKE '%Emblem%' GROUP BY unit, item ORDER BY n DESC`)
       .bind(patch, ...deckIds, ...tiers).all()).results;
     units.forEach(u => { u.items = items.filter(i => i.unit === u.id).slice(0, 5).map(i => ({ id: i.item, n: i.n, place_sum: i.place_sum })); });
   }
@@ -633,7 +636,7 @@ async function deck(url, env) {
   if (ids.length) {
     const rows = (await env.DB
       .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_items
-        WHERE patch = ? AND tier IN (${inList(tiers)}) AND unit IN (${inList(ids)}) GROUP BY unit, item ORDER BY n DESC`)
+        WHERE patch = ? AND tier IN (${inList(tiers)}) AND unit IN (${inList(ids)}) AND item NOT LIKE '%Emblem%' GROUP BY unit, item ORDER BY n DESC`)
       .bind(patch, ...tiers, ...ids).all()).results;
     // 아이템 이름 '' 줄 = 아이템 기록을 모은 뒤 그 챔피언이 나온 판 수 (사용률의 분모)
     for (const r of rows) {

@@ -377,15 +377,16 @@
   }
   // 덱 순위 목록의 챔피언 그림: 마우스를 올리면 설명 카드, 럭스는 형태(요정 등)를 글자로 표시.
   // 리롤덱이면 3성으로 완성하는 챔피언 위에 ★★★ (stars3: 서버가 준 3성 챔피언과 3성 비율)
-  function deckUnits(sample, traits, style, stars3, emblems) {
+  function deckUnits(sample, traits, style, stars3, emblems, slots) {
     // 상징을 주로 한 챔피언이 드는 덱이면(그 상징의 40% 이상, 또는 always) 그 챔피언 그림 구석에 상징
     const emOf = new Map((emblems || []).filter(e => e.always || e.holderRate >= 0.4).map(e => [e.holder, e]));
     const star = /^r/.test(style || '') ? new Map((stars3 || []).map(s => [s.id, s.rate])) : new Map();
-    // 3성 챔피언이 10명 밖으로 밀리지 않게 먼저 자리를 잡고, 나머지는 원래 순서대로
-    const others = sample.filter(id => !star.has(id)).slice(0, Math.max(0, 10 - star.size));
-    const ids = sample.filter(id => star.has(id) || others.includes(id));
-    star.forEach((r, id) => { if (!ids.includes(id)) ids.push(id); });
-    emOf.forEach((e, id) => { if (!ids.includes(id)) ids.push(id); });
+    // 덱 레벨만큼만 (8렙 덱 8명, 9렙 덱 9명). 3성 챔피언과 상징 든 챔피언은 밀리지 않게 먼저 자리를 잡음
+    const max = slots || 10;
+    const must = new Set([...star.keys(), ...emOf.keys()]);
+    const all = sample.concat([...must].filter(id => !sample.includes(id)));
+    const chosen = new Set(all.filter(id => must.has(id)).concat(all.filter(id => !must.has(id))).slice(0, max));
+    const ids = all.filter(id => chosen.has(id));
     return '<div class="mini">' + ids.map(id => {
       const info = champ(id), variant = unitVariant(id, traits);
       const form = variant ? (champInfo[variant].traits || [])[0] : '';
@@ -443,6 +444,16 @@
   // 최종 레벨이 9 이상인 판이 70% 이상. 그 밖에는 8렙 덱 (4코스트 캐리 덱은 이기면 9렙까지 가서
   // 최종 레벨만 보면 9렙으로 잘못 잡혔음). 7렙에서 끝나는 판이 절반 이상이면 7렙
   const STYLE_LABEL = { r1: '1코 리롤', r2: '2코 리롤', r3: '3코 리롤', l7: '7렙', l8: '8렙', l9: '9렙' };
+  // 화면에 보여 줄 기물 수: 7렙 7명, 8렙 8명, 9렙 9명. 리롤덱은 가장 많이 끝난 레벨(7~9)만큼
+  function deckSlots(style, r) {
+    if (style === 'l7') return 7;
+    if (style === 'l8') return 8;
+    if (style === 'l9') return 9;
+    const lv = [r.lv7, r.lv8, r.lv9, r.lv10].map(n => n || 0);
+    let best = 1;
+    lv.forEach((n, i) => { if (n > lv[best]) best = i; });
+    return Math.min(9, Math.max(7, 7 + best));
+  }
   function deckStyle(r) {
     const lv = [r.lv7, r.lv8, r.lv9, r.lv10].map(n => n || 0);
     const total = lv.reduce((a, b) => a + b, 0);
@@ -603,7 +614,10 @@
         try { sample = JSON.parse(r.sample || '[]'); } catch (e) {}
         let traits = [];
         try { traits = JSON.parse(r.traits || '[]'); } catch (e) {}
-        Object.assign(o, { name: t.name + (c ? ' · ' + c.name : ''), trait: t, carry: c, sample, traits, style: deckStyle(r), stars3: r.stars3, emblems: r.emblems });
+        const style = deckStyle(r);
+        // 자주 나온 챔피언 순(서버 units)이 있으면 그걸로, 없으면 첫 보드 샘플
+        if (r.units && r.units.length) sample = r.units.map(u => u.id);
+        Object.assign(o, { name: t.name + (c ? ' · ' + c.name : ''), trait: t, carry: c, sample, traits, style, slots: deckSlots(style, r), stars3: r.stars3, emblems: r.emblems });
       }
       return o;
     });
@@ -685,7 +699,7 @@
         (k === 'decks' ? '<td class="l c-type">' + (r.style ? '<span class="style-tag ' + r.style + '">' + STYLE_LABEL[r.style] + '</span>' : '<span class="style-wait">집계 중</span>') + '</td>' : '') +
         '<td class="l c-name">' + nameCell + '</td>' +
         // 구성(챔피언) 아래 줄에 켜진 시너지
-        (k === 'decks' ? '<td class="l c-comp"><div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3, r.emblems) + traitChips(r.traits, 8) + '</div></td>' : '') +
+        (k === 'decks' ? '<td class="l c-comp"><div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3, r.emblems, r.slots) + traitChips(r.traits, 8) + '</div></td>' : '') +
         // 휴대폰에서는 표 대신 카드로 보여서, 숫자 칸마다 이름(data-label)을 붙여 둠
         '<td class="c-stat ' + avgCls + '" data-label="평균 등수"><b>' + r.avg.toFixed(2) + '</b></td><td class="c-stat" data-label="순방률">' + pct(r.top4) + '</td><td class="c-stat" data-label="1등률">' + pct(r.win) + '</td>' +
         (k === 'champs' ? '<td class="c-stat" data-label="3성률">' + pct(r.three) + '</td>' : '') +
@@ -707,9 +721,14 @@
   const DETAIL_MS = 350;
   const detailLoading = '<div class="hint" style="text-align:center">덱 상세를 불러오는 중…</div>';
 
+  // 덱 순위 줄의 유형 (상세 보드에 놓을 기물 수를 정할 때)
+  function rowStyle(v, id) {
+    const r = v.data && v.data.rows.find(x => x.id === id);
+    return r ? deckStyle(r) : null;
+  }
   function detailRowHtml(v, id, open) {
     return '<tr class="deck-detail" data-for="' + esc(id) + '"><td colspan="8"><div class="dd-anim' + (open ? ' open' : '') + '"><div><div class="dd-inner">' +
-      (v.details[id] ? deckDetail(v.details[id]) : detailLoading) + '</div></div></div></td></tr>';
+      (v.details[id] ? deckDetail(v.details[id], null, rowStyle(v, id)) : detailLoading) + '</div></div></div></td></tr>';
   }
 
   function setRowOpen(tr, open) {
@@ -754,7 +773,7 @@
       if (!tr.isConnected) {
         // 불러오는 동안 표가 다시 그려졌으면, 새로 그려진 상세 줄의 내용만 바꿈
         $('sv-' + k).querySelectorAll('tr.deck-detail').forEach(d => {
-          if (d.dataset.for === id) d.querySelector('.dd-inner').innerHTML = deckDetail(v.details[id]);
+          if (d.dataset.for === id) d.querySelector('.dd-inner').innerHTML = deckDetail(v.details[id], null, rowStyle(v, id));
         });
         return;
       }
@@ -796,7 +815,9 @@
     requestAnimationFrame(step);
   }
 
-  function deckDetail(d) {
+  // pins: 상징 추천에서 고른 상징을 누구에게 줄지 ({ unit: [{ id, n, place_sum }] }) — 그 챔피언의 아이템 맨 앞에 넣음
+  // style: 덱 유형(r1·l8·l9 …) → 보드에 놓을 기물 수
+  function deckDetail(d, pins, style) {
     if (d.error) return '<div class="hint">덱 상세를 불러오지 못했어요. 잠시 후 다시 눌러 주세요.</div>';
     const total = d.hist.reduce((a, b) => a + b, 0);
     const max = Math.max(1, ...d.hist);
@@ -823,11 +844,14 @@
     h += '</div>';
 
     // 배치 보드 + 챔피언별 자세히: 이 덱의 모든 게임 통계가 있으면 그걸로, 아직 적으면 1~2등 보드 예시로
-    const ds = deckUnitStats(d);
+    const ds = deckUnitStats(d, pins);
     loadChampInfo();
     if (ds) {
       ds.units = ds.units.map(u => ({ ...u, variant: unitVariant(u.id, traits) }));
-      const picks = ds.units.slice(0, Math.min(10, Math.max(7, Math.round(ds.level))));
+      // 덱 레벨만큼만 놓음 (8렙 덱 8명, 9렙 덱 9명). 유형을 모르면 평균 레벨로
+      const lvRow = { lv7: d.levels[0], lv8: d.levels[1], lv9: d.levels[2], lv10: d.levels[3] };
+      const slots = style ? deckSlots(style, lvRow) : Math.min(10, Math.max(7, Math.round(ds.level)));
+      const picks = ds.units.slice(0, slots);
       h += boardBlock(picks, ds);
       h += altList(ds, picks, d.examples || []);
     } else {
@@ -837,13 +861,13 @@
   }
 
   // 챔피언마다 { id, rarity, games, place_sum, s2, s3, items: [{id, n, place_sum}] (이 덱에서 많이 든 5개) } 와 기준 판 수
-  function deckUnitStats(d) {
+  function deckUnitStats(d, pins) {
     const total = d.hist.reduce((a, b) => a + b, 0);
     const level = total ? d.level_sum / total : 8;
     const units = d.units || [];
     if (units.length && units[0].games >= 5) {
       const games = Math.max(units[0].games, total);
-      return { units: withItemSource(units, d), games, level, from: '최근 ' + games.toLocaleString() + '판' };
+      return { units: withItemSource(units, d, pins), games, level, from: '최근 ' + games.toLocaleString() + '판' };
     }
     const ex = d.examples || [];
     if (!ex.length) return null;
@@ -870,19 +894,23 @@
     const list = [...map.values()].map(s => ({ ...s,
       items: Object.values(s.itemCount).sort((a, b) => b.n - a.n).slice(0, 5) }));
     list.sort((a, b) => b.games - a.games || b.rarity - a.rarity);
-    return { units: withItemSource(list, d), games: ex.length, level: ex.reduce((a, b) => a + b.level, 0) / ex.length, from: '1~2등 보드 ' + ex.length + '개' };
+    return { units: withItemSource(list, d, pins), games: ex.length, level: ex.reduce((a, b) => a + b.level, 0) / ex.length, from: '1~2등 보드 ' + ex.length + '개' };
   }
 
   // 추천 아이템: 이 덱에서 그 챔피언이 10판 이상 나왔으면 이 덱 기준,
   // 아니면 (덱 판수가 적어 들쭉날쭉하므로) 챔피언 전체 게임 기준. itemGames = 사용률의 분모
+  // 상징은 추천 아이템에 넣지 않음 (상징을 든 챔피언은 덱 목록과 상징 추천에서 따로 표시)
   const DECK_ITEM_MIN = 10;
-  function withItemSource(units, d) {
+  const noEmblem = items => (items || []).filter(it => !/Emblem/i.test(it.id));
+  function withItemSource(units, d, pins) {
+    // 상징 추천에서 고른 상징: 그 상징을 가장 많이 든 챔피언의 아이템 맨 앞에 (일반 아이템은 그 뒤로 4개까지)
+    const pin = u => (pins && pins[u.id]) || [];
     return units.map(u => {
       const all = (d.unitItems || {})[u.id];
       if (u.games < DECK_ITEM_MIN && all && all.games >= DECK_ITEM_MIN && all.items.length) {
-        return { ...u, items: all.items, itemGames: all.games, itemsFrom: 'all' };
+        return { ...u, items: pin(u).concat(noEmblem(all.items)).slice(0, 5), itemGames: all.games, itemsFrom: 'all' };
       }
-      return { ...u, itemGames: u.games, itemsFrom: 'deck' };
+      return { ...u, items: pin(u).concat(noEmblem(u.items)).slice(0, 5), itemGames: u.games, itemsFrom: 'deck' };
     });
   }
 
@@ -1133,7 +1161,8 @@
   // picks: 고른 상징들 (여러 개 고를 수 있음, 고른 순서대로)
   // kind: 상징을 고른 뒤 보여 줄 덱 종류 (all 전체, reroll 리롤, l8 8렙, l9 9렙)
   // open/details: 펼쳐 둔 덱과 받아 둔 덱 상세 (덱 순위와 같은 /api/deck)
-  const emView = { data: null, tiers: '', picks: [], loading: false, kind: 'all', open: new Set(), details: {} };
+  // pins: 덱마다 고른 상징을 누구에게 주는지 (상세에서 그 챔피언 아이템 맨 앞에 상징을 넣음)
+  const emView = { data: null, tiers: '', picks: [], loading: false, kind: 'all', open: new Set(), details: {}, pins: {} };
   const EM_KINDS = [['all', '전체'], ['reroll', '리롤'], ['l8', '8렙'], ['l9', '9렙']];
   const kindOf = style => !style ? '' : style[0] === 'r' ? 'reroll' : style === 'l9' ? 'l9' : 'l8';
 
@@ -1218,6 +1247,15 @@
         };
       }
       const ids = picked.length === 1 ? picked[0].decks.map(x => x.deck) : Object.keys(d.decks).filter(id => perOf(id).length);
+      emView.pins = {};
+      ids.forEach(id => {
+        const pins = {};
+        perOf(id).forEach(p => {
+          const h = p.x.holders && p.x.holders[0];
+          if (h) (pins[h.unit] = pins[h.unit] || []).push({ id: p.e.id, n: h.n, place_sum: h.place_sum });
+        });
+        emView.pins[id] = pins;
+      });
       const together = true;
       const allRows = ids.map(id => {
         const deckRow = d.decks[id] || {};
@@ -1225,12 +1263,13 @@
         let sample = [], traits = [];
         try { sample = JSON.parse(deckRow.sample || '[]'); } catch (err) {}
         try { traits = JSON.parse(deckRow.traits || '[]'); } catch (err) {}
+        if (deckRow.units && deckRow.units.length) sample = deckRow.units.map(u => u.id);
         const per = perOf(id);
         // 2개 이상이면 per마다 같은 판(함께 넣은 판)이라 첫 것만 셈
         const n = picked.length === 1 ? per[0].x.n : per[0].x.n, ps = picked.length === 1 ? per[0].x.place_sum : per[0].x.place_sum;
         const minN = n;
         return { id, per, n, minN, avgWith: ps / n, traitId, carryId, sample, traits,
-          style: deckStyle(deckRow), stars3: deckRow.stars3,
+          style: deckStyle(deckRow), slots: deckSlots(deckStyle(deckRow), deckRow), stars3: deckRow.stars3,
           games: deckRow.games || 0, avg: deckRow.games ? deckRow.place_sum / deckRow.games : 0, top4: deckRow.games ? deckRow.top4 / deckRow.games : 0 };
       });
       // 상징을 든 판이 적은 덱은 빼고, 그 상징을 많이 넣은 덱부터 (같으면 상징 넣었을 때 평균 등수 순)
@@ -1262,7 +1301,7 @@
               (r.style ? '<span class="style-tag ' + r.style + '">' + STYLE_LABEL[r.style] + '</span>' : '<span class="style-wait">집계 중</span>') + '</div>' +
               // 고른 상징마다 가장 많이 든 챔피언 그림에 상징을 붙여서, 누구에게 주는지 한눈에 보이게
               (r.sample.length ? '<div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3,
-                r.per.filter(p => p.x.holders && p.x.holders[0]).map(p => ({ id: p.e.id, holder: p.x.holders[0].unit, holderRate: p.x.holders[0].n / p.x.n, always: true }))) +
+                r.per.filter(p => p.x.holders && p.x.holders[0]).map(p => ({ id: p.e.id, holder: p.x.holders[0].unit, holderRate: p.x.holders[0].n / p.x.n, always: true })), r.slots) +
                 traitChips(r.traits, 8) + '</div>' : '') +
             '</div>' +
             '<div class="em-stats">' +
@@ -1309,7 +1348,7 @@
   // 상징 추천의 덱 상세 (덱 순위의 상세 줄과 같은 내용·같은 펼침 움직임)
   function emDetailHtml(id, open) {
     return '<div class="em-detail" data-for="' + esc(id) + '"><div class="dd-anim' + (open ? ' open' : '') + '"><div><div class="dd-inner">' +
-      (emView.details[id] ? deckDetail(emView.details[id]) : detailLoading) + '</div></div></div></div>';
+      (emView.details[id] ? deckDetail(emView.details[id], emView.pins[id], deckStyle(emView.data.decks[id] || {})) : detailLoading) + '</div></div></div></div>';
   }
   async function toggleEmDeck(id, el) {
     const v = emView;
@@ -1337,7 +1376,7 @@
       if (!v.open.has(id)) return;
       if (!el.isConnected) {
         $('sv-emblems').querySelectorAll('.em-detail').forEach(d => {
-          if (d.dataset.for === id) d.querySelector('.dd-inner').innerHTML = deckDetail(v.details[id]);
+          if (d.dataset.for === id) d.querySelector('.dd-inner').innerHTML = deckDetail(v.details[id], v.pins[id], deckStyle(v.data.decks[id] || {}));
         });
         return;
       }
