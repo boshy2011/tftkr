@@ -425,6 +425,8 @@
     $('p-body').querySelectorAll('[data-lobby]').forEach(b => b.addEventListener('click', () => {
       const box = $('lobby-' + b.dataset.lobby);
       box.hidden = !box.hidden;
+      // 숨겨 둔 칸 안의 그림은 "보일 때 불러오기"가 열어도 안 불리는 경우가 있어서, 열 때 바로 불러옴
+      if (!box.hidden) box.querySelectorAll('img[loading="lazy"]').forEach(im => { im.loading = 'eager'; });
       b.textContent = box.hidden ? '로비 보기' : '로비 닫기';
     }));
   }
@@ -506,9 +508,12 @@
   // 시너지 정렬: 덱 통계처럼 켜진 비율(rate)이 있으면 챔피언 1명짜리 단독·고유 시너지를 맨 앞에,
   // 그다음 덱 이름이 된 시너지(main), 나머지는 많이 켜진 순 (단독 시너지끼리도 많이 켜진 순).
   // 비율이 없으면(한 판 기록) 2명 이상 시너지가 먼저(단계 높은 순, 인원 많은 순), 단독 시너지는 뒤로
+  // 고유 시너지: 게임 기록의 단계(style)가 3인 챔피언 전용 시너지. 치명적인 꽃처럼 1명부터 켜지지만
+  // 2명·3명으로 올라가는 일반 시너지(단계 1~)는 고유가 아님
+  const isUnique = t => t.n === 1 && t.from == null && t.style === 3;
   const sortTraits = traits => traits.slice().sort((a, b) => {
     if (a.rate != null && b.rate != null) {
-      const solo = t => t.n === 1 && t.from == null ? 1 : 0;
+      const solo = t => isUnique(t) ? 1 : 0;
       return (solo(b) - solo(a)) || ((b.main ? 1 : 0) - (a.main ? 1 : 0)) || (b.rate - a.rate) || (b.style - a.style) || (b.n - a.n);
     }
     return ((b.main ? 1 : 0) - (a.main ? 1 : 0)) || ((b.n > 1) - (a.n > 1)) || (b.style - a.style) || (b.n - a.n);
@@ -521,7 +526,9 @@
   const shownTrait = t => t.from != null || t.rate == null || t.rate >= TRAIT_SHOW;
   // unique: 챔피언 1명짜리 고유 시너지도 맨 뒤에 보여 줌 (덱 목록: 펼친 상세의 시너지와 같게)
   function traitChips(traits, max, bumps, lead, unique) {
-    let list = sortTraits(traits || []).map(t => ({ ...t }));
+    // 게임 기록에는 일월식이 인원 0명짜리 시너지로 들어 있음 → 숫자 0 칩 대신 아래 일월식 칩 하나로만
+    const recEclipse = (traits || []).some(t => !(t.n > 0) && trait(t.id).name === '일월식');
+    let list = sortTraits((traits || []).filter(t => t.n > 0 || t.from != null)).map(t => ({ ...t }));
     // base: 덱에 그 시너지 챔피언이 몇 명 있는지 (시너지가 켜지기 전 1명도 셈) → 거기서 +1
     (bumps || []).forEach(b => {
       const t = list.find(x => traitName(x) === b.name);
@@ -530,8 +537,9 @@
       if (t) { t.from = from; t.n = from + 1; t.style = styleFor(t.id, t.n, t.style); }
       else if (b.id) list.push({ id: b.id, n: from + 1, from, style: styleFor(b.id, from + 1, 0) });
     });
-    // 고유 시너지(1명)는 unique일 때만 보여 줌 (상징으로 생긴 1명은 항상)
-    list = sortTraits(list).filter(t => (unique || t.n > 1 || t.from != null) && shownTrait(t));
+    // 고유 시너지(1명)는 unique일 때만 보여 줌 (상징으로 생긴 1명은 항상).
+    // 상징으로 1명 올라가도 시너지가 켜지지 않으면(예: 기원자 0→1) 빼 줌 — 켜진 단계 색을 다른 덱 기록에서 못 찾으면 안 켜진 것으로 봄
+    list = sortTraits(list).filter(t => (unique || t.n > 1 || t.from != null) && shownTrait(t) && !(t.from != null && !(t.style > 0)));
     if (!list.length) return lead ? '<div class="tchips">' + lead + '</div>' : '';
     // 아이콘 + 이름 + 인원 수를 단계 색 테두리의 알약 모양으로
     let h = list.slice(0, max).map(t =>
@@ -540,7 +548,7 @@
       '<span>' + esc(trait(t.id).name) + '</span><b>' + (t.from != null ? '<s>' + t.from + '</s>' : '') + t.n + '</b></span>').join('');
     // 햇빛 3 + 달빛 3 이상이면 일월식
     const n = name => (list.find(t => traitName(t) === name) || {}).n || 0;
-    if (n('햇빛') >= 3 && n('달빛') >= 3) h += '<span class="tchip eclipse" title="햇빛 3 · 달빛 3 이상">일월식</span>';
+    if (recEclipse || (n('햇빛') >= 3 && n('달빛') >= 3)) h += '<span class="tchip eclipse" title="햇빛 3 · 달빛 3 이상">일월식</span>';
     return '<div class="tchips">' + (lead || '') + h + '</div>';
   }
 
@@ -565,9 +573,15 @@
         box.querySelectorAll('.tchip').forEach(c => { c.hidden = false; });
         const more = box.querySelector('.tchip.more');
         if (more) more.remove();
-        // 덱 줄 오른쪽 끝까지 (숫자는 줄 위쪽에 있어서 시너지 줄이 그 아래로 지나가도 겹치지 않음)
+        // 덱 줄 오른쪽 끝까지 (숫자는 줄 위쪽에 있어서 보통은 시너지 줄이 그 아래로 지나가도 겹치지 않음).
+        // 상징 추천에서 그림 아래 3템 줄이 없는 덱은 시너지 줄이 숫자와 같은 높이라 숫자 칸 앞까지만
         const row = box.closest('.em-deck') || box.closest('tr');
-        const over = () => { const last = [...box.children].filter(c => !c.hidden).pop(); return row && last && last.getBoundingClientRect().right > row.getBoundingClientRect().right - 8; };
+        const stats = row && row.querySelector(':scope > .em-stats');
+        const limit = () => {
+          if (stats) { const s = stats.getBoundingClientRect(), b = box.getBoundingClientRect(); if (s.bottom > b.top + 2) return s.left - 10; }
+          return row.getBoundingClientRect().right - 8;
+        };
+        const over = () => { const last = [...box.children].filter(c => !c.hidden).pop(); return row && last && last.getBoundingClientRect().right > limit(); };
         if (!over()) return;
         box.classList.add('tight');
         // 그래도 줄 끝을 넘으면 맨 뒤(덜 켜지는 시너지)부터 "+N" 칩 하나로 접음 (마우스를 올리면 이름이 보임).
@@ -634,10 +648,11 @@
       return '<div class="tl-row">' + traitIcon(t) + '<span>' + esc(info.name) + '</span><b>' + t.n + '</b></div>';
     }).join('') + '</div>';
   }
-  function unitCard(u, traits) {
+  // solos: 이 챔피언으로 켜지는 고유 시너지 id들 (그림 구석에 아이콘)
+  function unitCard(u, traits, solos) {
     const info = champ(u.id), cost = costOf(u.id, u.rarity), variant = traits ? unitVariant(u.id, traits) : null;
     return '<div class="unit" data-unit="' + esc(u.id) + '" data-rarity="' + (u.rarity == null ? '' : u.rarity) + '"' + (variant ? ' data-variant="' + esc(variant) + '"' : '') + '><span class="stars" style="--sc:' + (STAR_COLOR[u.star] || 'var(--muted)') + '">' + '★'.repeat(u.star || 1) + '</span>' +
-      img(info.img, 'u', info.name, '--cc:' + COST_VAR(cost)) +
+      '<span class="u-pic">' + img(info.img, 'u', info.name, '--cc:' + COST_VAR(cost)) + soloBadge(solos, traits) + '</span>' +
       '<div class="items">' + u.items.map(it => { const x = item(it); return img(x.img, '', x.name); }).join('') + '</div></div>';
   }
   function miniUnits(units) {
@@ -670,7 +685,7 @@
   // 이 시너지들은 시너지 줄 대신 그 챔피언 그림 구석에 붙임 (못 찾은 것은 시너지 줄에 그대로)
   function soloOwners(traits, ids) {
     const own = new Map();
-    (traits || []).filter(t => t.n === 1 && t.from == null && shownTrait(t)).forEach(t => {
+    (traits || []).filter(t => isUnique(t) && shownTrait(t)).forEach(t => {
       const name = trait(t.id).name;
       const who = ids.find(id => {
         const v = unitVariant(id, traits);
@@ -681,6 +696,23 @@
     return own;
   }
   const withoutSolo = (traits, own) => (traits || []).filter(t => !own.has(t.id));
+  // 챔피언 그림 오른쪽 아래 구석의 단독·고유 시너지 아이콘 (덱 순위·상징 추천·전적 공통).
+  // 아이콘에 마우스를 올리면(휴대폰은 누르면) 시너지 이름 말풍선 (챔피언 카드 대신)
+  function soloBadge(tids, traits) {
+    if (!tids || !tids.length) return '';
+    return '<b class="solo">' + tids.map(t => { const x = trait(t), st = ((traits || []).find(y => y.id === t) || {}).style;
+      return '<span tabindex="0" style="--tb:' + (STYLE_BG[st] || STYLE_BG[3]) + '" data-tip="' + esc(x.name) + ' 1 · 이 챔피언으로 켜짐">' + (x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '"' + onErr(x.img) + '>' : esc(x.name.slice(0, 1))) + '</span>'; }).join('') + '</b>';
+  }
+  // 전적 카드·로비: 고유 시너지를 챔피언 그림에 붙이고 (같은 챔피언이 둘이면 첫 번째에만), 시너지 줄에서는 뺌
+  function unitsWithSolos(units, traits) {
+    const own = soloOwners(traits, units.map(u => u.id)), done = new Set();
+    const html = units.map(u => {
+      const tids = done.has(u.id) ? [] : [...own].filter(([, who]) => who === u.id).map(([tid]) => tid);
+      done.add(u.id);
+      return unitCard(u, traits, tids);
+    }).join('');
+    return { chips: withoutSolo(traits, own), html };
+  }
   function deckUnits(sample, traits, style, stars3, emblems, slots) {
     // 덱 판의 절반 이상에서 쓴 "핵심 상징"만, 주로 드는 챔피언(그 상징의 40% 이상, 또는 always) 그림 구석에 표시.
     // 절반 아래로 쓴 상징은 없어도 가는 덱이라 그림에는 붙이지 않음 (이름 아래 "(선택)" 표시만)
@@ -691,20 +723,20 @@
     const ids = picked.map((id, i) => ({ id, i, cost: costOf(id) })).sort((a, b) => a.cost - b.cost || a.i - b.i).map(x => x.id);
     const soloOf = new Map();
     soloOwners(traits, ids).forEach((who, tid) => soloOf.set(who, (soloOf.get(who) || []).concat(tid)));
-    return '<div class="mini">' + ids.map(id => {
+    // 3템 줄은 그림보다 넓게 그려서, 바로 옆 챔피언도 3템이 있으면 서로 가림 → 그때만 그림 폭 안으로 작게
+    const hasBuild = i => i >= 0 && i < ids.length && emOf.has(ids[i]) && !!emOf.get(ids[i]).build;
+    return '<div class="mini">' + ids.map((id, i) => {
       const info = champ(id), variant = unitVariant(id, traits);
       const form = variant ? (champInfo[variant].traits || [])[0] : '';
       const rate = star.get(id);
-      return '<span class="mu' + (rate ? ' s3' : '') + (emOf.has(id) && !emOf.get(id).build ? ' has-emb' : '') + '" data-unit="' + esc(id) + '"' + (variant ? ' data-variant="' + esc(variant) + '"' : '') + '>' +
+      return '<span class="mu' + (rate ? ' s3' : '') + (emOf.has(id) && !emOf.get(id).build ? ' has-emb' : '') + (hasBuild(i) && (hasBuild(i - 1) || hasBuild(i + 1)) ? ' build-tight' : '') + '" data-unit="' + esc(id) + '"' + (variant ? ' data-variant="' + esc(variant) + '"' : '') + '>' +
         (rate ? '<i title="' + Math.round(rate * 100) + '% 판에서 3성 (이 챔피언이 나온 판 기준)">★★★</i>' : '') +
         // 그림 위에 붙는 표시(상징·고유 시너지·럭스 형태)는 그림 칸(mu-pic) 기준으로 놓음 (그림 아래 3템 줄이 있어도 그림 구석에)
         '<span class="mu-pic">' +
         (info.img ? '<img src="' + esc(info.img) + '" alt="' + esc(info.name + (rate ? ' 3성' : '')) + '" loading="lazy" decoding="async" style="--cc:' + COST_VAR(costOf(id)) + '"' + onErr(info.img) + '>' : '') +
         (emOf.has(id) && !emOf.get(id).build ? (() => { const e = emOf.get(id), x = item(e.id); return '<b class="emb" title="' + esc(x.name) + ' · 이 챔피언이 ' + Math.round(e.holderRate * 100) + '%">' + (x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '"' + onErr(x.img) + '>' : '') + '</b>'; })() : '') +
-        // 이 챔피언으로 켜지는 단독·고유 시너지: 그림 오른쪽 아래 구석에 시너지 아이콘 (2개 이상이면 겹쳐서).
-        // 아이콘에 마우스를 올리면(휴대폰은 누르면) 시너지 이름 말풍선 (챔피언 카드 대신)
-        (soloOf.has(id) ? '<b class="solo">' + soloOf.get(id).map(t => { const x = trait(t), st = ((traits || []).find(y => y.id === t) || {}).style;
-          return '<span tabindex="0" style="--tb:' + (STYLE_BG[st] || STYLE_BG[3]) + '" data-tip="' + esc(x.name) + ' 1 · 이 챔피언으로 켜짐">' + (x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '"' + onErr(x.img) + '>' : esc(x.name.slice(0, 1))) + '</span>'; }).join('') + '</b>' : '') +
+        // 이 챔피언으로 켜지는 단독·고유 시너지: 그림 오른쪽 아래 구석 (2개 이상이면 겹쳐서)
+        soloBadge(soloOf.get(id), traits) +
         (form ? '<em>' + esc(form) + '</em>' : '') + '</span>' +
         (emOf.has(id) && emOf.get(id).build ? (() => { const b = emOf.get(id).build;
           // 상징 추천: 상징 포함 3템을 그림 바로 아래에 (첫 칸 상징)
@@ -757,15 +789,19 @@
     let lobby = '';
     m.players.forEach(p => {
       const link = p.name ? '<a href="' + playerPath(region, p.name, p.tag) + '">' + esc(p.name) + '<span style="color:var(--muted)">#' + esc(p.tag) + '</span></a>' : '<span>(이름 없음)</span>';
+      // 로비의 다른 사람 조합도 내 게임처럼: 시너지 + 챔피언(별·아이템), 이름 아래 티어·레벨
+      const pt = p.traits.slice().sort((a, b) => (b.style - a.style) || (b.n - a.n));
+      const pu = p.units.slice().sort((a, b) => (b.rarity - a.rarity) || (b.star - a.star));
       lobby += '<div class="lobby-row' + (p.puuid === puuid ? ' me' : '') + '"><b style="color:' + placeColor(p.placement) + '">#' + p.placement + '</b>' +
-        '<span class="lb-name">' + link + '<small class="lb-tier" data-rk="' + esc(p.puuid) + '"></small></span>' +
-        miniUnits(p.units.slice().sort((a, b) => b.rarity - a.rarity)) + '</div>';
+        '<span class="lb-who"><span class="lb-name">' + link + '</span>' +
+          '<span class="lb-sub"><small class="lb-tier" data-rk="' + esc(p.puuid) + '"></small><small>레벨 ' + p.level + '</small></span></span>' +
+        (() => { const b = unitsWithSolos(pu, pt); return '<div class="lb-comp">' + traitChips(b.chips, 30, null, '', true) + '<div class="m-units">' + b.html + '</div></div></div>'; })();
     });
     return '<article class="match" style="--pc:' + placeColor(me.placement) + '">' +
       '<div class="m-place"><b>#' + me.placement + '</b><span>' + esc(QUEUES[m.queue] || '기타') + '</span><span class="m-when" tabindex="0" data-tip="' + esc(whenExact(m.datetime)) + '" aria-label="' + esc(ago(m.datetime) + ' · ' + whenExact(m.datetime)) + '">' + ago(m.datetime) + '</span><span>' + mmss(m.length) + '</span>' +
         lpBadge(m) +
         (m.players.length > 1 ? '<span class="m-lobby" data-avg="' + esc(m.id) + '" title="같이 한 사람들의 지금 솔로 랭크 평균"></span>' : '') + '</div>' +
-      '<div>' + traitChips(traits, 8) + '<div class="m-units">' + units.map(u => unitCard(u, me.traits)).join('') + '</div></div>' +
+      (() => { const b = unitsWithSolos(units, traits); return '<div>' + traitChips(b.chips, 30, null, '', true) + '<div class="m-units">' + b.html + '</div></div>'; })() +
       '<div class="m-side">' +
       ((me.augments || []).length ? '<div class="m-augs">' + me.augments.map(id => { const x = augment(id); return img(x.img, '', x.name); }).join('') + '</div>' : '') +
       '<span>레벨 ' + me.level + '</span>' +
@@ -1434,13 +1470,12 @@
         return '<div class="hex-wrap"' + tipAttrs(u, ds) + '>' + stars(starOf(u)) +
           '<div class="hex" style="--cc:' + COST_VAR(cost) + '">' +
           (c.img ? '<img src="' + esc(c.img) + '" alt="' + esc(c.name) + '" decoding="async"' + onErr(c.img) + '>' : '<span>' + esc(c.name.slice(0, 2)) + '</span>') + '</div>' +
-          '<span class="hex-rate">' + rate(u.games, ds.games) + '</span>' +
           '<div class="hex-items">' + u.items.slice(0, 3).map(it => { const x = item(it.id); return img(x.img, '', x.name); }).join('') + '</div>' +
           '<div class="hex-name">' + esc(unitName(u).replace(/^(.+) \((.+)\)$/, '$2 $1')) + '</div></div>';
       }).join('') + '</div>';
     });
     h += '</div><div class="board-label">▼ 뒷줄</div>' +
-      '<div class="hint">Riot 게임 기록에는 보드 위치가 없어서, 근접 챔피언은 앞줄, 원거리 챔피언은 뒷줄에 놓고 아이템을 보고 탱커는 가운데 앞, 딜러는 구석에 놓은 추정 배치예요. 별은 가장 많이 나온 별 수, 숫자는 등장률이에요.</div></div>';
+      '<div class="hint">Riot 게임 기록에는 보드 위치가 없어서, 근접 챔피언은 앞줄, 원거리 챔피언은 뒷줄에 놓고 아이템을 보고 탱커는 가운데 앞, 딜러는 구석에 놓은 추정 배치예요. 별은 가장 많이 나온 별 수예요.</div></div>';
     return h;
   }
 
@@ -1687,11 +1722,11 @@
       const c = champ(h.unit), variant = unitVariant(h.unit, deck.traits);
       return '<span class="em-holder' + (hi === 0 ? ' main' : '') + '" data-unit="' + esc(h.unit) + '"' + (variant ? ' data-variant="' + esc(variant) + '"' : '') + '>' +
         img(c.img, 'em-hold-img', c.name, '--cc:' + COST_VAR(costOf(h.unit))) +
-        '<span>' + esc(unitName({ id: h.unit, variant })) + '</span><small>' + Math.round(h.n / p.x.n * 100) + '% · ' + (h.place_sum / h.n).toFixed(1) + '등</small>' +
+        '<span>' + esc(unitName({ id: h.unit, variant })) + '</span><small>' + Math.round(h.n / (p.x.hn || p.x.n) * 100) + '% · ' + (h.place_sum / h.n).toFixed(1) + '등</small>' +
 '</span>';
     }).join('');
     return '<div class="em-line"><span class="em-line-head">' + img(it.img, 'em-ico', it.name) + esc(label) +
-      (showEmblemStats ? ' <b>' + (p.x.place_sum / p.x.n).toFixed(2) + '등</b> · ' + p.x.n + '판' : '') + ' <i>→</i></span>' +
+      (showEmblemStats ? ' <b>' + (p.x.place_sum / p.x.n).toFixed(2) + '등</b> · ' + p.x.n + '판' : '') + '</span>' +
       (holders || '<small>기록 없음</small>') + '</div>';
   }
 
@@ -1745,8 +1780,13 @@
         perOf = id => {
           const t = byDeck.get(id);
           if (!t) return [];
-          return picked.map(e => ({ e, x: { n: t.n, place_sum: t.place_sum,
-            holders: [...t.holders.values()].filter(x => x.item === e.id).sort((a, b) => b.n - a.n).slice(0, 3) } }));
+          return picked.map(e => {
+            const together = [...t.holders.values()].filter(x => x.item === e.id).sort((a, b) => b.n - a.n).slice(0, 3);
+            // 함께 넣은 판에서 누가 들었는지 기록이 아직 적으면(챔피언마다 2판 미만), 그 덱에서 이 상징만 따로 넣은 판 기준으로 보여 줌
+            const solo = !together.length ? (e.decks || []).find(x => x.deck === id) : null;
+            return { e, x: { n: t.n, place_sum: t.place_sum, holders: together.length ? together : (solo && solo.holders || []).slice(0, 3),
+              hn: solo ? solo.n : 0, solo: !!(solo && (solo.holders || []).length) } };
+          });
         };
       }
       const ids = picked.length === 1 ? picked[0].decks.map(x => x.deck) : Object.keys(d.decks).filter(id => perOf(id).length);
@@ -1842,7 +1882,9 @@
                 '<div class="es-c"><small>게임 수</small><b>' + r.games.toLocaleString() + '</b></div></div>' : '') +
             '</div>' +
             // 상징마다 누구에게 줬는지 (그 덱에서 그 상징을 든 챔피언, 많이 든 순)
-            '<div class="em-per">' + r.per.map(p => emblemHolders(p, r, picked.length > 1, r.per)).join('') + '</div>' +
+            // 상징마다 든 챔피언: 제목 한 번 + 상징별 한 묶음 (같이 넣은 판 등수·판수는 오른쪽 숫자와 같아서 줄마다 되풀이하지 않음)
+            '<div class="em-per"><div class="em-per-h">상징을 든 챔피언 <small>비율 · 그때 평균 등수</small></div>' +
+              r.per.map(p => emblemHolders(p, r, false, r.per)).join('') + '</div>' +
             '</div>' + (open ? emDetailHtml(r.id, true) : '');
         }).join('') + '</div>' : '<div class="hint">' + (picked.length > 1 ? '고른 상징을 모두 함께 넣은 판이 ' + COMBO_MIN + '판 이상인 덱이 아직 없어요. 함께 넣은 판은 이제부터 모아서, 게임이 쌓이면 보여 드릴게요.'
             : allRows.length ? '이 상징을 ' + EMBLEM_MIN + '판 이상 쓴 덱이 아직 없어요. 게임이 더 모이면 보여 드릴게요.' : '아직 기록이 없어요.') + '</div>') + '</div>';
