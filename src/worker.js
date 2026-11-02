@@ -28,7 +28,7 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
     if (url.pathname === '/api/player') return handle(() => player(url, env)); // 전적검색은 DB를 쓰지 않음
     // 통계·덱 상세는 같은 주소면 잠시 서버 메모리에 둔 답을 바로 돌려줌 (DB 연결에 1초 넘게 걸려서)
-    const cacheable = url.pathname === '/api/stats' || url.pathname === '/api/deck' || url.pathname === '/api/emblems' || url.pathname === '/api/artifacts';
+    const cacheable = url.pathname === '/api/stats' || url.pathname === '/api/deck' || url.pathname === '/api/emblems' || url.pathname === '/api/artifacts' || url.pathname === '/api/item-pairs';
     const hit = cacheable && memGet(url.pathname + url.search);
     if (hit) return jsonText(hit, 120);
     // 첫 화면 순위는 수집이 10분마다 KV에 만들어 둔 것을 바로 돌려줌
@@ -48,6 +48,7 @@ export default {
       else if (url.pathname === '/api/deck') res = await handle(() => deck(url, db.env));
       else if (url.pathname === '/api/emblems') res = await handle(() => emblems(url, db.env));
       else if (url.pathname === '/api/artifacts') res = await handle(() => artifacts(url, db.env));
+      else if (url.pathname === '/api/item-pairs') res = await handle(() => itemPairs(url, db.env));
       else if (url.pathname === '/api/status') return await handle(() => status({ ...db.env, PROBE: url.searchParams.get('probe') === '1' }));
       else return json({ error: 'not_found' }, 404);
       if (res.status === 200) memPut(url.pathname + url.search, await res.clone().text());
@@ -621,6 +622,28 @@ async function artifacts(url, env) {
   return json({ patch, units }, 200, 120);
 }
 
+// 유물·찬란한 아이템(찬란한 물약 제외): 같이 든 아이템을 모으는 대상
+const isSpecialItem = id => /Artifact|Ornn|Radiant/i.test(id) && !/Potion/i.test(id);
+
+// 유물·찬템을 든 챔피언이 같이 든 아이템: ?unit=챔피언 (그 챔피언의 모든 유물·찬템) 또는 ?item=아이템 (그 아이템을 든 모든 챔피언)
+// 줄마다 { unit, item, other, n, place_sum }. 2판 미만 조합은 보내지 않음
+async function itemPairs(url, env) {
+  const tiers = tiersFrom(url);
+  const unit = url.searchParams.get('unit'), item = url.searchParams.get('item');
+  if (!unit && !item) throw httpError(400, 'bad_query');
+  let patch = url.searchParams.get('patch');
+  if (!patch) {
+    const ps = (await env.DB.prepare(`SELECT DISTINCT patch FROM t_patches WHERE tier IN (${inList(tiers)})`).bind(...tiers).all()).results.sort(cmpPatch);
+    patch = ps[0] && ps[0].patch;
+  }
+  if (!patch) return json({ patch: null, pairs: [] });
+  const pairs = (await env.DB
+    .prepare(`SELECT unit, item, other, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_item_pairs
+      WHERE patch = ? AND tier IN (${inList(tiers)}) AND ${unit ? 'unit' : 'item'} = ? GROUP BY unit, item, other HAVING SUM(n) >= 2`)
+    .bind(patch, ...tiers, unit || item).all()).results;
+  return json({ patch, pairs }, 200, 120);
+}
+
 async function status(env) {
   // 속도 확인용: DB 연결+첫 쿼리 시간, 그다음 아주 가벼운 쿼리 한 번 시간 (ms)
   const t0 = Date.now();
@@ -778,7 +801,7 @@ async function cleanup(env, now) {
     const patches = (await env.DB.prepare('SELECT DISTINCT patch FROM t_patches UNION SELECT DISTINCT patch FROM deck_examples').all()).results
       .map(r => r.patch).filter(p => /^\d+\./.test(p) && setOf(p) < set);
     if (patches.length) {
-      for (const t of ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples']) {
+      for (const t of ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_unit_item_pairs', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples']) {
         stmts.push(env.DB.prepare(`DELETE FROM ${t} WHERE patch IN (${inList(patches)})`).bind(...patches));
       }
     }
@@ -831,7 +854,7 @@ const PATCHES_RULE = 1;
 async function dropOldPatchesIfRuleChanged(env) {
   if (Number(await getMeta(env, 'patches_rule')) === PATCHES_RULE) return false;
   const keep = PATCHES[PATCHES.length - 1].patch;
-  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples'];
+  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_unit_item_pairs', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples'];
   await env.DB.batch([
     ...tables.map(t => env.DB.prepare(`DELETE FROM ${t} WHERE patch <> ?`).bind(keep)),
     setMeta(env, 'patches_rule', PATCHES_RULE),
@@ -947,7 +970,7 @@ function addMatch(agg, m, patchState) {
   }
   const patch = patchForTime(i.game_datetime, patchState);
   if (!patch) return;
-  if (!agg.has(patch)) agg.set(patch, { matches: 0, units: new Map(), items: new Map(), decks: new Map(), augments: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), deckTraits: new Map(), examples: [] });
+  if (!agg.has(patch)) agg.set(patch, { matches: 0, units: new Map(), items: new Map(), decks: new Map(), augments: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), itemPairs: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), deckTraits: new Map(), examples: [] });
   const a = agg.get(patch);
   a.matches++;
   // 게임 데이터에 어떤 항목이 오는지 상태 확인용으로 기록 (증강 포함 여부 등)
@@ -974,6 +997,18 @@ function addMatch(agg, m, patchState) {
         if (!ui) a.unitItems.set(k, ui = { unit: u.character_id, item, n: 0, place_sum: 0 });
         ui.n++;
         ui.place_sum += place;
+      }
+      // 유물·찬란한 아이템을 들었으면, 같이 든 다른 아이템마다 판 수·등수 합 (상징·물약은 뺌)
+      const held = [...new Set(u.itemNames || [])];
+      for (const item of held.filter(isSpecialItem)) {
+        for (const other of held) {
+          if (other === item || /Emblem|Potion/i.test(other)) continue;
+          const k = u.character_id + '\n' + item + '\n' + other;
+          let pr = a.itemPairs.get(k);
+          if (!pr) a.itemPairs.set(k, pr = { unit: u.character_id, item, other, n: 0, place_sum: 0 });
+          pr.n++;
+          pr.place_sum += place;
+        }
       }
     }
     const d = deckOf(p);
@@ -1143,6 +1178,9 @@ async function save(env, agg, done, now, patchState, tier) {
     stmts.push(...bulkInsert(db, 'INSERT INTO t_deck_traits (patch, tier, deck, trait, n, style, games)', 7,
       [...a.deckTraits.values()].map(t => [patch, tier, t.deck, t.trait, t.n, t.style, t.games]),
       'ON CONFLICT(patch, tier, deck, trait, n) DO UPDATE SET games = t_deck_traits.games + excluded.games, style = excluded.style'));
+    stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_item_pairs (patch, tier, unit, item, other, n, place_sum)', 7,
+      [...a.itemPairs.values()].map(p => [patch, tier, p.unit, p.item, p.other, p.n, p.place_sum]),
+      'ON CONFLICT(patch, tier, unit, item, other) DO UPDATE SET n = t_unit_item_pairs.n + excluded.n, place_sum = t_unit_item_pairs.place_sum + excluded.place_sum'));
     stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum)', 6,
       [...a.unitItems.values()].map(i => [patch, tier, i.unit, i.item, i.n, i.place_sum]),
       'ON CONFLICT(patch, tier, unit, item) DO UPDATE SET n = t_unit_items.n + excluded.n, place_sum = t_unit_items.place_sum + excluded.place_sum'));

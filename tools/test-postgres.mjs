@@ -14,7 +14,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
   .replace('export default {', 'const __worker = {');
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
-  src + '\nexport { save, stats, deck, status, addMatch, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, TIER_FRESH };\n';
+  src + '\nexport { save, stats, deck, status, addMatch, itemPairs, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, TIER_FRESH };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
@@ -149,6 +149,22 @@ ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.game
     `상징 조합 API: ${JSON.stringify(em2.combos)} ${JSON.stringify(em2.comboHolders.map(h => [h.item, h.unit, h.n]))}`);
 }
 
+// 유물·찬템과 같이 든 아이템: 상징·물약은 빼고 짝마다 판 수·등수 합이 쌓이고, API로 챔피언별·아이템별로 꺼냄
+{
+  const agg = new Map();
+  const m3 = match(7);
+  m3.info.participants.forEach(p => { p.units[1].itemNames = ['DA_Artifact_Dawncore', 'TFT_Item_JeweledGauntlet', 'TFT18_Item_BrawlerEmblem', 'DA_HealthPotion18_Radiant']; });
+  w.addMatch(agg, m3, patchState);
+  const pairs = [...agg.get('18.5c').itemPairs.values()];
+  ok(pairs.length === 1 && pairs[0].item === 'DA_Artifact_Dawncore' && pairs[0].other === 'TFT_Item_JeweledGauntlet' && pairs[0].n === 8 && pairs[0].place_sum === 36,
+    `유물과 같이 든 아이템 집계 (상징·물약 제외): ${JSON.stringify(pairs)}`);
+  await w.save(env, agg, ['KR_7'], Date.now(), patchState, 'DIAMOND');
+  const byUnit = await read(await w.itemPairs(new URL('https://x/api/item-pairs?tiers=DIAMOND&unit=TFT18_Ahri'), env));
+  const byItem = await read(await w.itemPairs(new URL('https://x/api/item-pairs?tiers=DIAMOND&item=DA_Artifact_Dawncore'), env));
+  ok(byUnit.pairs.length === 1 && byUnit.pairs[0].n === 8 && byItem.pairs.length === 1 && byItem.pairs[0].unit === 'TFT18_Ahri',
+    `같이 든 아이템 API: 챔피언별 ${JSON.stringify(byUnit.pairs)} / 아이템별 ${byItem.pairs.length}줄`);
+}
+
 // 값을 SQL에 적어 넣을 때 따옴표·역슬래시·SQL 같은 글자가 그대로 값으로만 들어가는지
 const tricky = "it's \\ '); DROP TABLE meta; --";
 const back = await db.prepare('SELECT CAST(? AS TEXT) AS v, CAST(? AS INTEGER) AS n').bind(tricky, 42).first();
@@ -200,7 +216,7 @@ await pgl.query("INSERT INTO t_units (patch, tier, id, games, place_sum, top4, w
 await w.setMeta(env, 'tft_set', 19).run();
 const cleaned = await w.cleanup(env, Date.now());
 const left = async t => Number((await pgl.query(`SELECT COUNT(*) AS n FROM ${t}`)).rows[0].n);
-ok(cleaned && await left('t_decks') === 0 && await left('deck_examples') === 0 && await left('t_deck_units') === 0 && await left('t_deck_unit_items') === 0 && await left('t_unit_items') === 0 && await left('t_units') === 1,
+ok(cleaned && await left('t_decks') === 0 && await left('deck_examples') === 0 && await left('t_deck_units') === 0 && await left('t_deck_unit_items') === 0 && await left('t_unit_items') === 0 && await left('t_unit_item_pairs') === 0 && await left('t_units') === 1,
   `세트 바뀌면 지난 세트 정리: 덱 ${await left('t_decks')}, 보드 예시 ${await left('deck_examples')}, 챔피언(19.1만 남음) ${await left('t_units')}`);
-ok(await left('seen') === 2, `30일 지난 게임 기록 삭제: 남은 ${await left('seen')}개`);
+ok(await left('seen') === 3, `30일 지난 게임 기록 삭제: 남은 ${await left('seen')}개`);
 ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 않음');
