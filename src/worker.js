@@ -602,9 +602,13 @@ async function artifacts(url, env) {
     patch = ps[0] && ps[0].patch;
   }
   if (!patch) return json({ patch: null, units: {} });
+  // kind=radiant 이면 찬란한 아이템, 아니면 유물
+  const match = url.searchParams.get('kind') === 'radiant'
+    ? `item LIKE '%Radiant%'`
+    : `((item LIKE '%Artifact%' OR item LIKE '%Ornn%') AND item NOT LIKE '%Radiant%')`;
   const rows = (await env.DB
     .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_items
-      WHERE patch = ? AND tier IN (${inList(tiers)}) AND (item = '' OR item LIKE '%Artifact%' OR item LIKE '%Ornn%') GROUP BY unit, item`)
+      WHERE patch = ? AND tier IN (${inList(tiers)}) AND (item = '' OR ${match}) GROUP BY unit, item`)
     .bind(patch, ...tiers).all()).results;
   const units = {};
   for (const r of rows) {

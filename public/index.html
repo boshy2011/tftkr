@@ -511,12 +511,17 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .ar-stats b { font-family: var(--mono); font-size: 15px; }
 .ar-stats .diff { font-size: 11px; font-family: var(--mono); }
 .ar-note { margin-top: 10px; }
+.ar-group { margin: 14px 0 2px; font-size: 13px; font-weight: 700; color: var(--ink); }
+.ar-group small { font-weight: 400; font-size: 12px; margin-left: 6px; }
 @media (max-width: 640px) {
   .ar-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
   .ar-search { width: 100%; }
   .ar-row { grid-template-columns: 22px minmax(0, 1fr); }
   .ar-stats { grid-column: 2; justify-content: flex-start; text-align: left; gap: 16px; }
 }
+.panel .em-clear { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; padding: 7px 16px; font-size: 14px; font-weight: 700; color: var(--ink); background: var(--bg); border: 1px solid var(--accent); border-radius: 999px; box-shadow: inset 0 -2px 0 var(--accent); }
+.panel .em-clear:hover { background: var(--accent); color: var(--accent-ink, #111); }
+.panel .em-clear span { font-size: 16px; line-height: 1; }
 .em-clear { align-self: flex-start; font: inherit; font-size: 13px; background: none; border: 0; color: var(--cool); cursor: pointer; padding: 2px 0; }
 .em-decks { display: flex; flex-direction: column; }
 .em-deck { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
@@ -654,9 +659,9 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
       <a href="/" data-page="home">전적검색</a>
       <a href="/emblems" data-page="emblems">상징 추천</a>
       <a href="/artifacts" data-page="artifacts">유물 추천</a>
+      <a href="/radiant" data-page="radiant">찬란한 아이템 추천</a>
       <a href="/decks" data-page="decks">덱 순위</a>
       <a href="/champs" data-page="champs">챔피언 순위</a>
-      <a href="/items" data-page="items">아이템 순위</a>
       <a href="/augs" data-page="augs">증강</a>
   </div>
 </header>
@@ -698,10 +703,6 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
       <div class="page-head"><h1>챔피언 순위</h1><p>최종 보드에 그 챔피언이 있었던 게임의 평균 등수예요.</p></div>
       <div class="stats-view" id="sv-champs"></div>
     </section>
-    <section id="page-items" hidden>
-      <div class="page-head"><h1>아이템 순위</h1><p>최종 보드에서 그 아이템을 든 챔피언이 있었던 게임의 평균 등수예요.</p></div>
-      <div class="stats-view" id="sv-items"></div>
-    </section>
     <section id="page-emblems" hidden>
       <div class="page-head"><h1>상징 추천</h1><p>상징을 고르면, 랭커들이 그 상징을 실제로 넣어서 쓴 덱을 성적 순으로 보여 줘요.</p></div>
       <div class="stats-view" id="sv-emblems"></div>
@@ -709,6 +710,10 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
     <section id="page-artifacts" hidden>
       <div class="page-head"><h1>유물 추천</h1><p>챔피언을 고르면 랭커들이 그 챔피언에게 실제로 준 유물을 성적 순으로, 유물을 고르면 그 유물이 잘 맞는 챔피언을 보여 줘요.</p></div>
       <div class="stats-view" id="sv-artifacts"></div>
+    </section>
+    <section id="page-radiant" hidden>
+      <div class="page-head"><h1>찬란한 아이템 추천</h1><p>챔피언을 고르면 랭커들이 그 챔피언에게 실제로 준 찬란한 아이템을 성적 순으로, 찬란한 아이템을 고르면 그 아이템이 잘 맞는 챔피언을 보여 줘요.</p></div>
+      <div class="stats-view" id="sv-radiant"></div>
     </section>
     <section id="page-augs" hidden>
       <div class="page-head"><h1>증강</h1><p>이번 세트 증강을 실버 → 골드 → 프리즘 순서로 모았어요.</p></div>
@@ -732,14 +737,15 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261102-99"></script>
+<script src="/app.js?v=20261102-106"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
 
   /* ---------- 페이지 이동 ---------- */
   // 주소 경로로 페이지를 정함 (/decks, /emblems, /player/kr/…). 메뉴를 누르면 그 주소로 새로 불러옴
-  const pages = ['home', 'player', 'decks', 'champs', 'items', 'emblems', 'artifacts', 'augs'];
+  // 아이템 순위(/items)는 메뉴에서 뺐음: 예전 주소로 들어오면 홈으로
+  const pages = ['home', 'player', 'decks', 'champs', 'emblems', 'artifacts', 'radiant', 'augs'];
   function route() {
     // 예전 #decks 식 주소로 들어오면 새 주소로 보냄
     if (location.hash.length > 1) { location.replace('/' + location.hash.slice(1)); return; }
