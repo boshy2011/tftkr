@@ -382,6 +382,9 @@
   }
   const styleFor = (id, n, fallback) => styleSeen.has(id + '|' + n) ? styleSeen.get(id + '|' + n) : fallback;
   // 상징 아이템 → 그 시너지 { name, id } (이름이 "X 상징"인 아이템은 이름이 X인 시너지. id는 아이콘용)
+  // 상징 이름: "치명적인 꽃". 증강으로 받는 상징(…Augment)은 일반 상징과 다른 상징이라 "(증강)"을 붙여 구분
+  const isAugEmblem = id => /EmblemAugment$|Augment$/.test(String(id));
+  const emblemName = id => item(id).name.replace(/ ?상징$/, '') + (isAugEmblem(id) ? ' (증강)' : '');
   function emblemTrait(itemId) {
     const name = item(itemId).name.replace(/ ?상징$/, '');
     const ids = Object.keys((dd.traits || {}).exact || {});
@@ -436,8 +439,9 @@
     if (!emblems || !emblems.length) return '';
     return '<div class="em-tags">' + emblems.map(e => {
       const x = item(e.id), who = e.holderRate >= 0.4 ? champ(e.holder).name : '';
-      return '<span class="em-tag" title="이 덱 판의 ' + Math.round(e.rate * 100) + '%에서 ' + esc(x.name) + '을(를) 썼어요' + (who ? ' · 주로 ' + esc(who) : '') + '">' +
-        img(x.img, '', x.name) + '<span>' + esc(x.name) + ' ' + Math.round(e.rate * 100) + '%' + (who ? ' · ' + esc(who) : '') + '</span></span>';
+      const label = emblemName(e.id) + ' 상징';
+      return '<span class="em-tag" title="이 덱 판의 ' + Math.round(e.rate * 100) + '%에서 ' + esc(label) + '을(를) 썼어요' + (who ? ' · 주로 ' + esc(who) : '') + '">' +
+        img(x.img, '', label) + '<span>' + esc(label) + ' ' + Math.round(e.rate * 100) + '%' + (who ? ' · ' + esc(who) : '') + '</span></span>';
     }).join('') + '</div>';
   }
   function matchCard(m, puuid, i, region) {
@@ -1225,7 +1229,7 @@
 
   // "○○ 상징 → [챔피언] 62% · 2.40등" : 이 덱에서 그 상징을 든 챔피언과 비율, 그때 평균 등수
   function emblemHolders(p, deck, showEmblemStats) {
-    const it = item(p.e.id), label = it.name.replace(/ ?상징$/, '');
+    const it = item(p.e.id), label = emblemName(p.e.id);
     const holders = (p.x.holders || []).map(h => {
       const c = champ(h.unit), variant = unitVariant(h.unit, deck.traits);
       return '<span class="em-holder" data-unit="' + esc(h.unit) + '"' + (variant ? ' data-variant="' + esc(variant) + '"' : '') + '>' +
@@ -1240,7 +1244,7 @@
   function renderEmblems() {
     const box = $('sv-emblems'), d = emView.data;
     if (!d.emblems.length) { box.innerHTML = '<div class="state"><b>아직 상징 기록이 없어요</b><span>게임이 더 모이면 보여 드릴게요.</span></div>'; return; }
-    const name = id => item(id).name.replace(/ ?상징$/, '');
+    const name = emblemName;
     let h = '<div class="panel"><div class="sv-info" style="margin:0">패치 ' + esc(d.patch) + ' · ' + tierLabel() + ' 기준 · 상징을 여러 개 골라도 돼요</div>' +
       '<div class="em-grid">' + d.emblems.map(e => {
         const it = item(e.id), on = emView.picks.includes(e.id);

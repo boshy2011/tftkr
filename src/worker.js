@@ -465,7 +465,6 @@ async function deckGroups(env, patch, tiers, matches) {
     .bind(patch, ...tiers, ...top.map(r => r.id)).all()).results : [];
   emblemRows.forEach(e => {
     const g = groupOf.get(e.deck);
-    e.item = canonItem(e.item);
     const m = g.em || (g.em = new Map());
     const x = m.get(e.item) || { n: 0, by: new Map() };
     x.n += e.n;
@@ -539,7 +538,6 @@ async function emblems(url, env) {
   for (const r of rows) {
     const deckId = groups.of[r.deck];
     if (!deckId) continue;
-    r.item = canonItem(r.item);
     const e = byItem.get(r.item) || { id: r.item, uses: 0, decks: [], byDeck: new Map() };
     e.uses += r.n;
     let d = e.byDeck.get(deckId);
@@ -567,8 +565,6 @@ async function emblems(url, env) {
     .bind(patch, ...tiers).all()).results.forEach(r => {
       const deckId = groups.of[r.deck];
       if (!deckId) return;
-      r.combo = canonCombo(r.combo);
-      if (!r.combo.includes('|')) return; // 같은 상징 둘(일반+증강)뿐이면 조합이 아님
       const k = deckId + '\n' + r.combo;
       const c = combos.get(k) || { deck: deckId, combo: r.combo, n: 0, place_sum: 0 };
       c.n += r.n; c.place_sum += r.place_sum;
@@ -580,9 +576,6 @@ async function emblems(url, env) {
     .bind(patch, ...tiers).all()).results.forEach(r => {
       const deckId = groups.of[r.deck];
       if (!deckId) return;
-      r.combo = canonCombo(r.combo);
-      r.item = canonItem(r.item);
-      if (!r.combo.includes('|')) return;
       const k = [deckId, r.combo, r.item, r.unit].join('\n');
       const h = comboHolders.get(k) || { deck: deckId, combo: r.combo, item: r.item, unit: r.unit, n: 0, place_sum: 0 };
       h.n += r.n; h.place_sum += r.place_sum;
@@ -932,7 +925,6 @@ function addMatch(agg, m, patchState) {
     for (const aug of p.augments || []) bump(a.augments, aug, p.placement, 0);
     const place = p.placement;
     const units = p.units || [];
-    for (const u of units) if (u.itemNames) u.itemNames = u.itemNames.map(canonItem);
     const counted = new Set();
     for (const u of units) {
       const first = !counted.has(u.character_id);
@@ -1045,10 +1037,6 @@ function bump(map, id, place, extra, sample) {
 // 딜템 3개를 든 4코스트 2성에게 밀리던 문제). 1~3코스트 3성은 리롤덱의 캐리일 가능성이 커서 +1.5
 const TANK_ITEM = /Warmog|Bramble|Gargoyle|DragonsClaw|Redemption|FrozenHeart|SpectralGauntlet|NightHarvester|AdaptiveHelm|Crownguard|TitansResolve|Evenshroud|SteadfastHeart|SunfireCape|SpiritVisage|ProtectorsVow|IonicSpark|Moonstone|Zephyr|ZekesHerald|Chalice|Locket|Shroud/i;
 const NOT_CARRY_ITEM = /Emblem|Component_|ThiefsGloves|Spatula|FryingPan/i;
-// 증강으로 받는 상징은 아이템 이름 끝에 Augment가 붙어 따로 들어옴 (DA_18_EmblemFloraFatalisAugment) → 같은 상징으로
-const canonItem = item => String(item).replace(/^(.*Emblem\w*?)Augment$/i, '$1');
-// 한 보드에 든 상징 조합 문자열도 같은 규칙으로 (같은 상징이 둘 다 있으면 하나로)
-const canonCombo = combo => [...new Set(String(combo).split('|').map(canonItem))].sort().join('|');
 function carryScore(u) {
   const items = u.itemNames || [];
   const dmg = items.filter(i => !TANK_ITEM.test(i) && !NOT_CARRY_ITEM.test(i)).length;

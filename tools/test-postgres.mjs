@@ -98,10 +98,8 @@ ok(Number(seen) === 2, `처리한 게임 기록: ${seen}개`);
 
 // 상징 추천: 덱에서 상징을 든 기록이 있으면 그 덱과 덱 성적을 같이 돌려줌
 await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) VALUES ('18.5c', 'DIAMOND', $1, 'TFT18_Sett', 'TFT18_Item_BrawlerEmblem', 3, 9)", [d0.id]);
-// 증강으로 받은 같은 상징(…Augment)은 이미 쌓인 기록이라도 읽을 때 하나로 합침
-await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) VALUES ('18.5c', 'DIAMOND', $1, 'TFT18_Ahri', 'TFT18_Item_BrawlerEmblemAugment', 2, 4)", [d0.id]);
 const em = await read(await w.emblems(new URL('https://x/api/emblems?tiers=DIAMOND'), env));
-ok(em.emblems.length === 1 && em.emblems[0].uses === 5 && em.emblems[0].decks[0].holders.length === 2 && em.decks[d0.id] && em.decks[d0.id].games === 16, `상징 추천(증강 상징도 같은 상징으로): ${JSON.stringify(em.emblems.map(e => [e.id, e.uses, e.decks.length]))}`);
+ok(em.emblems.length === 1 && em.emblems[0].uses === 3 && em.decks[d0.id] && em.decks[d0.id].games === 16, `상징 추천: ${JSON.stringify(em.emblems.map(e => [e.id, e.uses, e.decks.length]))}`);
 // 덱 시너지 집계: 모든 판에서 시너지·인원별 판 수가 쌓이고, 20판 이상이면 덱 목록의 시너지가 집계 값으로
 const tr = (await pgl.query("SELECT trait, n, style, games FROM t_deck_traits WHERE deck = $1 ORDER BY games DESC", [d0.id])).rows;
 ok(tr.length === 1 && tr[0].trait === 'TFT18_Brawler' && Number(tr[0].n) === 4 && Number(tr[0].games) === 16, `덱 시너지 집계: ${JSON.stringify(tr)}`);
@@ -129,7 +127,7 @@ const merged = g.rows.find(r => r.id === d0.id);
 ok(g.rows.length === 2 && merged && merged.games === 30 && merged.ids.length === 2 && merged.lv8 === 12 + 4 + 10 && merged.five === 1 && g.rows[1].five === 0 && merged.units.length === 2 && merged.units[0].rate === 1,
   `비슷한 덱 묶기 (핵심 5코 수 포함): ${JSON.stringify(g.rows.map(r => [r.id, r.games, r.ids, r.five]))}`);
 const em0 = merged.emblems[0];
-ok(merged.emblems.length === 1 && em0.id === 'TFT18_Item_BrawlerEmblem' && em0.rate === 0.43 && em0.holder === 'TFT18_Ahri' && em0.holderRate === 0.77,
+ok(merged.emblems.length === 1 && em0.id === 'TFT18_Item_BrawlerEmblem' && em0.rate === 0.37 && em0.holder === 'TFT18_Ahri' && em0.holderRate === 0.73,
   `덱에서 자주 쓴 상징과 든 챔피언: ${JSON.stringify(merged.emblems)}`);
 const gd = await read(await w.deck(new URL(`https://x/api/deck?patch=18.5c&tiers=DIAMOND,MASTER&id=${encodeURIComponent(d0.id)}`), env));
 ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.games === 30 && gd.units.find(u => u.id === 'TFT18_Sett').games === 30, `묶은 덱 상세는 합쳐서, 3성 챔피언: games=${gd.games} ${JSON.stringify(merged.stars3)}`);
@@ -138,7 +136,7 @@ ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.game
 {
   const agg = new Map();
   const m2 = match(5);
-  m2.info.participants.forEach(p => { p.units[0].itemNames = ['TFT18_Item_BrawlerEmblem', 'TFT_Item_InfinityEdge']; p.units[1].itemNames = ['TFT18_Item_InvokerEmblemAugment']; });
+  m2.info.participants.forEach(p => { p.units[0].itemNames = ['TFT18_Item_BrawlerEmblem', 'TFT_Item_InfinityEdge']; p.units[1].itemNames = ['TFT18_Item_InvokerEmblem']; });
   w.addMatch(agg, m2, patchState);
   const a = agg.get('18.5c');
   const set = [...a.emblemSets.values()][0], units = [...a.emblemSetUnits.values()];
