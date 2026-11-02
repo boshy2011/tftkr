@@ -149,14 +149,7 @@
     if (d.getFullYear() !== now.getFullYear()) o.year = 'numeric';
     return d.toLocaleString('ko-KR', o);
   }
-  // 게임 카드의 "N시간 전"을 누르면 정확한 시각 ↔ 다시 누르면 상대 시간
-  document.addEventListener('click', e => {
-    const b = e.target.closest && e.target.closest('.m-when');
-    if (!b) return;
-    const t = Number(b.dataset.when);
-    const exact = b.classList.toggle('exact');
-    b.textContent = exact ? whenExact(t) : ago(t);
-  });
+  // 게임 카드의 "N시간 전"에 마우스를 올리면(휴대폰은 누르면) 정확한 시각이 말풍선으로 뜸 (CSS .m-when)
 
   /* ---------- 전적검색 ---------- */
   let recent = load('tft.recent', []);
@@ -241,11 +234,33 @@
       playerState.matches = data.matches;
       playerState.more = data.more;
       playerState.missing = data.missing || 0;
+      playerState.at = Date.now();
       remember(region, data.account.name, data.account.tag);
       renderPlayer();
     } catch (e) {
       if (!playerState || playerState.key !== key) return;
       body.innerHTML = errorBox(e.code);
+    }
+  }
+
+  // 전적 갱신: Riot에서 최근 20게임과 랭크를 다시 받아 옴 (브라우저가 1분 동안 같은 답을 쓰지 않게 주소에 시각을 붙임).
+  // 수집과 같은 Riot 키를 써서, 한 번 갱신하면 20초 동안은 다시 누를 수 없음
+  const REFRESH_GAP = 20e3;
+  async function refreshPlayer(btn) {
+    const s = playerState;
+    if (!s || !s.data || Date.now() - (s.at || 0) < REFRESH_GAP) return;
+    btn.disabled = true; btn.textContent = '갱신 중…';
+    const a = s.data.account, key = s.key;
+    try {
+      const data = await api('/api/player?region=' + s.region + '&name=' + encodeURIComponent(a.name) + '&tag=' + encodeURIComponent(a.tag) +
+        '&count=20&_=' + Date.now());
+      if (!playerState || playerState.key !== key) return;
+      Object.assign(s, { data, matches: data.matches, more: data.more, missing: data.missing || 0, at: Date.now() });
+      renderPlayer();
+    } catch (e) {
+      if (!playerState || playerState.key !== key) return;
+      btn.disabled = false;
+      btn.textContent = e.code === 'rate_limited' ? '요청이 많아요 · 잠시 뒤 다시' : '갱신 실패 · 다시 시도';
     }
   }
 
@@ -272,6 +287,8 @@
       (icon ? '<img class="icon" src="' + icon + '" alt="">' : '') +
       '<div><h1>' + esc(a.name) + ' <small>#' + esc(a.tag) + '</small></h1>' +
       '<div class="sub2">' + s.region.toUpperCase() + (d.summoner ? ' · 레벨 ' + d.summoner.level : '') + '</div></div>' +
+      '<div class="p-refresh"><button class="btn" type="button" id="p-refresh"><span aria-hidden="true">↻</span> 전적 갱신</button>' +
+        '<small id="p-refresh-at">' + (s.at ? ago(s.at) + ' 갱신' : '') + '</small></div>' +
       '</div>';
 
     h += '<div class="ranks">';
@@ -309,6 +326,15 @@
 
     $('p-body').innerHTML = h;
     if (s.more) $('p-more').addEventListener('click', e => loadMore(e.target));
+    // 갱신 버튼: 방금 갱신했으면 20초 동안 잠가 두고, 풀리면 다시 누를 수 있게
+    const rb = $('p-refresh');
+    rb.addEventListener('click', () => refreshPlayer(rb));
+    const wait = REFRESH_GAP - (Date.now() - (s.at || 0));
+    if (wait > 0) {
+      rb.disabled = true;
+      const atKey = s.key, at = s.at;
+      setTimeout(() => { if (rb.isConnected && playerState && playerState.key === atKey && playerState.at === at) rb.disabled = false; }, wait);
+    }
     $('p-body').querySelectorAll('[data-queue]').forEach(b => b.addEventListener('click', () => { s.queue = b.dataset.queue; renderPlayer(); }));
     $('p-body').querySelectorAll('[data-lobby]').forEach(b => b.addEventListener('click', () => {
       const box = $('lobby-' + b.dataset.lobby);
@@ -510,7 +536,7 @@
         miniUnits(p.units.slice().sort((a, b) => b.rarity - a.rarity)) + '</div>';
     });
     return '<article class="match" style="--pc:' + placeColor(me.placement) + '">' +
-      '<div class="m-place"><b>#' + me.placement + '</b><span>' + esc(QUEUES[m.queue] || '기타') + '</span><button type="button" class="m-when" data-when="' + m.datetime + '" title="' + esc(whenExact(m.datetime)) + ' · 누르면 정확한 시각">' + ago(m.datetime) + '</button><span>' + mmss(m.length) + '</span></div>' +
+      '<div class="m-place"><b>#' + me.placement + '</b><span>' + esc(QUEUES[m.queue] || '기타') + '</span><span class="m-when" tabindex="0" data-tip="' + esc(whenExact(m.datetime)) + '" aria-label="' + esc(ago(m.datetime) + ' · ' + whenExact(m.datetime)) + '">' + ago(m.datetime) + '</span><span>' + mmss(m.length) + '</span></div>' +
       '<div>' + traitChips(traits, 8) + '<div class="m-units">' + units.map(u => unitCard(u, me.traits)).join('') + '</div></div>' +
       '<div class="m-side">' +
       ((me.augments || []).length ? '<div class="m-augs">' + me.augments.map(id => { const x = augment(id); return img(x.img, '', x.name); }).join('') + '</div>' : '') +
@@ -650,20 +676,34 @@
     try { localStorage.setItem('tft.saved:' + path, JSON.stringify({ at: Date.now(), data })); } catch (e) { /* 저장 공간이 없으면 그냥 넘어감 */ }
   }
 
+  // 티어를 체크하거나 빼면 바로 다시 불러옴:
+  // - 연달아 눌러도 기다리지 않고, 마지막으로 고른 조합의 결과만 화면에 씀 (앞선 요청의 늦은 답은 버림)
+  // - 받는 동안 화면을 비우지 않고 지금 표를 흐리게만 해 둠 (새로고침처럼 깜빡이지 않게)
+  // - 한 번 받은 티어 조합은 이 페이지에 기억해 두고 다시 고르면 바로 보여 줌
   async function showStats(k, patch) {
     const v = view[k], box = $('sv-' + k);
-    if (v.loading) return;
-    if (v.data && v.data.tierAsked === tiersKey() && (patch == null || patch === v.data.patch)) { renderStats(k); return; }
-    v.loading = true;
+    const asked = tiersKey();
+    if (v.data && v.data.tierAsked === asked && (patch == null || patch === v.data.patch)) { renderStats(k); return; }
+    const path = '/api/stats?type=' + VIEWS[k].type + '&tiers=' + asked + (patch ? '&patch=' + encodeURIComponent(patch) : '');
+    v.cache = v.cache || {};
+    const seq = v.seq = (v.seq || 0) + 1;
+    const keepOpen = data => { if (!v.data || v.data.patch !== data.patch) { v.open = new Set(); v.details = {}; } };
+    if (v.cache[path]) {
+      keepOpen(v.cache[path]);
+      v.data = v.cache[path];
+      box.classList.remove('sv-busy');
+      renderStats(k);
+      return;
+    }
     if (!v.data) box.innerHTML = '<div class="state"><span>' + VIEWS[k].noun + ' 통계를 불러오는 중…</span></div>';
+    else box.classList.add('sv-busy');
     try {
-      const asked = tiersKey();
-      const path = '/api/stats?type=' + VIEWS[k].type + '&tiers=' + asked + (patch ? '&patch=' + encodeURIComponent(patch) : '');
       const fresh = api(path).then(d => Object.assign(d, { tierAsked: asked }));
-      // 전에 본 순위가 이 브라우저에 있으면 먼저 그걸 보여 주고, 새 순위가 오면 바꿈
+      // 처음 열 때 전에 본 순위가 이 브라우저에 있으면 먼저 그걸 보여 주고, 새 순위가 오면 바꿈
       const saved = !v.data && readSaved(path);
       if (saved) {
         await Promise.all([loadDD(), loadChampInfo()]);
+        if (seq !== v.seq) return;
         v.data = Object.assign(saved, { tierAsked: asked });
         v.open = new Set();
         v.details = {};
@@ -675,13 +715,15 @@
         loadChampInfo() // 코스트·럭스 형태 표시에 필요
       ]);
       writeSaved(path, data);
+      v.cache[path] = data;
+      if (seq !== v.seq) return; // 그 사이 다른 티어를 골랐으면 이 결과는 쓰지 않음
+      keepOpen(data);
       v.data = data;
-      if (!saved || saved.patch !== data.patch) { v.open = new Set(); v.details = {}; }
       renderStats(k);
     } catch (e) {
-      box.innerHTML = errorBox(e.code);
+      if (seq === v.seq) box.innerHTML = errorBox(e.code);
     } finally {
-      v.loading = false;
+      if (seq === v.seq) box.classList.remove('sv-busy');
     }
   }
 
@@ -703,10 +745,29 @@
     set('게임 수', d.games.toLocaleString() + ' <span class="chev">▴</span>');
   }
 
+  // 형태가 여러 개인 챔피언(럭스): 게임 기록에 거의 기본 럭스로 오는데, 가끔 "달빛 럭스"처럼 형태 이름으로 따로 와서
+  // 챔피언 순위에 4판짜리 줄이 따로 생김 → 형태 줄은 기본 챔피언 줄에 합침
+  function mergeForms(rows) {
+    const byKey = new Map(rows.map(r => [champKey(r.id), r]));
+    const out = [];
+    const merged = new Map();
+    rows.forEach(r => {
+      const key = champKey(r.id);
+      const base = [...byKey.keys()].find(b => b !== key && key.startsWith(b) && champInfo[b] && champInfo[key] &&
+        champInfo[key].name.startsWith(champInfo[b].name));
+      if (!base) { out.push(r); return; }
+      const into = byKey.get(base);
+      const m = merged.get(into) || { ...into };
+      ['games', 'place_sum', 'top4', 'wins', 'three_star'].forEach(c => { m[c] = (m[c] || 0) + (r[c] || 0); });
+      merged.set(into, m);
+    });
+    return out.map(r => merged.get(r) || r);
+  }
+
   function rowsFor(k) {
     const v = view[k], d = v.data;
     if (k === 'decks') noteStyles(d.rows);
-    let rows = d.rows.map(r => {
+    let rows = (k === 'champs' ? mergeForms(d.rows) : d.rows).map(r => {
       const o = { id: r.id, games: r.games, avg: r.place_sum / r.games, top4: r.top4 / r.games, win: r.wins / r.games };
       if (k === 'champs') {
         const info = champ(r.id);
@@ -745,13 +806,13 @@
       bindTierSelect(k);
       return;
     }
-    const region = (d.region || 'kr').toUpperCase();
     box.innerHTML = '<div class="panel">' +
       '<div class="sv-bar">' +
         tierSelect(k) +
-        '<select id="svp-' + k + '" aria-label="패치">' + d.patches.map(p => '<option value="' + esc(p.patch) + '"' + (p.patch === d.patch ? ' selected' : '') + '>패치 ' + esc(p.display || p.patch) + ' · ' + p.matches.toLocaleString() + '판</option>').join('') + '</select>' +
         '<input type="search" id="svq-' + k + '" placeholder="' + VIEWS[k].noun + ' 이름 검색" value="' + esc(v.q) + '">' +
-        '<span class="sv-info">' + region + ' ' + tierLabel() + ' · ' + d.matches.toLocaleString() + '게임 분석' + (d.updated ? ' · ' + ago(d.updated) + ' 업데이트' : '') + '</span>' +
+        // 패치는 고르지 않고 지금 패치만 검색 칸 옆에 글자로 보여 줌
+        '<span class="sv-patch">패치 ' + esc(((d.patches || []).find(p => p.patch === d.patch) || {}).display || d.patch) + '</span>' +
+        (d.updated ? '<span class="sv-info">' + ago(d.updated) + ' 업데이트</span>' : '') +
       '</div>' +
       // 코스트·아이템 종류 버튼은 선택 상자 아래 줄에 따로
       (k === 'champs' ? '<div class="cost-filter sv-filters">' + [0, 1, 2, 3, 4, 5].map(c =>
@@ -764,7 +825,6 @@
     renderTable(k);
 
     bindTierSelect(k);
-    $('svp-' + k).addEventListener('change', e => showStats(k, e.target.value));
     // 검색창은 그대로 두고 표만 다시 그려야 한글 입력(조합 중인 글자)이 깨지지 않음
     $('svq-' + k).addEventListener('input', e => { v.q = e.target.value; renderTable(k); });
     const pick = (attr, set) => box.querySelectorAll('[' + attr + ']').forEach(b => b.addEventListener('click', () => {
@@ -1339,7 +1399,7 @@
     const baseOf = id => String(id).replace(/Augment$/, '');
     const augOf = id => d.emblems.find(e => e.id === id + 'Augment') || null;
     const effId = id => (emView.aug && augOf(id) ? id + 'Augment' : id);
-    let h = '<div class="panel"><div class="sv-info" style="margin:0">패치 ' + esc(d.patch) + ' · ' + tierLabel() + ' 기준 · 상징을 여러 개 골라도 돼요</div>' +
+    let h = '<div class="panel"><div class="sv-info" style="margin:0">패치 ' + esc(d.patch) + ' · 상징을 여러 개 골라도 돼요</div>' +
       '<div class="em-grid">' + d.emblems.filter(e => !(isAugEmblem(e.id) && has(baseOf(e.id)))).map(e => {
         const it = item(e.id), on = emView.picks.includes(e.id), aug = augOf(e.id);
         return '<button type="button" class="em-btn" data-emblem="' + esc(e.id) + '" aria-pressed="' + on + '">' +
@@ -1439,7 +1499,7 @@
           label + '<small>' + kindCount[k] + '</small></button>').join('') + '</div>';
       const title = picked.map(e => name(e.id)).join(' + ') + ' 상징과 어울리는 덱';
       const hint = picked.length === 1
-        ? '랭커들이 이 상징을 ' + picked[0].uses + '번 썼어요. 이 상징을 많이 넣은 덱부터 보여 줘요.'
+        ? '이 상징을 많이 넣은 덱부터 보여 줘요.'
         : '고른 상징을 한 보드에 모두 함께 넣은 판만 센 성적이에요. 상징마다 따로 센 기록은 더하지 않았어요.';
       h += '<div class="panel" style="margin-top:14px"><div class="em-head"><span class="em-icons">' +
         picked.map(e => { const it = item(e.id); return img(it.img, 'em-ico big', it.name); }).join('') + '</span>' +
@@ -1479,7 +1539,9 @@
       const id = b.dataset.emblem;
       emView.picks = emView.picks.includes(id) ? emView.picks.filter(x => x !== id) : emView.picks.concat(id);
       emView.kind = 'all';
-      emView.aug = false;
+      // "증강 있음"을 골랐으면 다른 상징을 더하거나 빼도 유지. 증강 상징이 따로 있는 상징을 모두 빼면 원래대로
+      // (메뉴를 옮기면 페이지를 새로 불러와서 처음 상태로 돌아감)
+      if (!emView.picks.some(p => d.emblems.some(e => e.id === p + 'Augment'))) emView.aug = false;
       emView.open = new Set();
       const y = window.scrollY;
       renderEmblems();
@@ -1564,7 +1626,7 @@
   // pick: 고른 챔피언 또는 아이템 ID. q: 목록 검색어
   const AR_KINDS = {
     artifacts: { box: 'sv-artifacts', query: '', name: '유물', obj: '유물을', by: '유물로', isIt: id => /Artifact|Ornn/i.test(id) && !/Radiant/i.test(id) },
-    radiant: { box: 'sv-radiant', query: '&kind=radiant', name: '찬란한 아이템', obj: '찬란한 아이템을', by: '찬란한 아이템으로', isIt: id => /Radiant/i.test(id) },
+    radiant: { box: 'sv-radiant', query: '&kind=radiant', name: '찬란한 아이템', obj: '찬란한 아이템을', by: '찬란한 아이템으로', isIt: id => /Radiant/i.test(id) && !/Potion/i.test(id) }, // 찬란한 물약은 뺌
   };
   const arViews = {};
   Object.keys(AR_KINDS).forEach(k => { arViews[k] = { data: null, tiers: '', mode: 'champ', pick: null, q: '', loading: false }; });
@@ -1611,7 +1673,7 @@
     function tiered(rows, rowHtml, limit, emptyMsg) {
       const list = rows.filter(r => r.n >= ART_MIN).sort(byAvg).slice(0, limit);
       if (!list.length) return '<div class="hint ar-note">' + emptyMsg + '</div>';
-      return '<div class="ar-group">' + ART_MIN + '판 이상</div><div class="ar-list">' + list.map(rowHtml).join('') + '</div>';
+      return '<div class="ar-list" style="margin-top:12px">' + list.map(rowHtml).join('') + '</div>';
     }
     const q = v.q.trim().toLowerCase();
     const champMode = v.mode === 'champ';
@@ -1621,15 +1683,18 @@
       [['champ', '챔피언으로 보기'], ['item', cfg.by + ' 보기']].map(([m, label]) =>
         '<button type="button" class="em-kind" data-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + label + '</button>').join('') + '</div>' +
       '<input class="ar-search" type="search" placeholder="' + (champMode ? '챔피언' : cfg.name) + ' 이름 검색" value="' + esc(v.q) + '" aria-label="검색">' +
-      '<span class="sv-info" style="margin:0">패치 ' + esc(d.patch) + ' · ' + tierLabel() + ' 기준</span></div>';
+      '<span class="sv-info" style="margin:0">패치 ' + esc(d.patch) + '</span></div>';
     if (champMode) {
-      // 이 종류 아이템을 50판 이상 든 기록이 하나라도 있는 챔피언만, 코스트 → 이름 순
-      const list = unitIds.filter(uid => units[uid].items.some(it => isIt(it.id) && it.n >= ART_MIN))
-        .map(uid => ({ id: uid, info: champ(uid), cost: costOf(uid), games: units[uid].games }))
+      // 모든 챔피언을 코스트 → 이름 순으로. 아직 50판 넘는 기록이 없는 챔피언은 흐리게 (누르면 "아직 기록이 없어요")
+      // 아주 드물게 따로 기록된 형태(달빛 럭스 4판 등)는 20판 미만이라 뺌
+      const list = unitIds.filter(uid => units[uid].games >= 20)
+        .map(uid => ({ id: uid, info: champ(uid), cost: costOf(uid), games: units[uid].games,
+          ready: units[uid].items.some(it => isIt(it.id) && it.n >= ART_MIN) }))
         .filter(c => !q || c.info.name.toLowerCase().includes(q))
         .sort((a, b) => a.cost - b.cost || a.info.name.localeCompare(b.info.name, 'ko'));
       h += '<div class="em-grid ar-grid">' + list.map(c =>
-        '<button type="button" class="em-btn" data-pick="' + esc(c.id) + '" aria-pressed="' + (v.pick === c.id) + '">' +
+        '<button type="button" class="em-btn' + (c.ready ? '' : ' thin') + '" data-pick="' + esc(c.id) + '" aria-pressed="' + (v.pick === c.id) + '"' +
+          (c.ready ? '' : ' title="아직 ' + ART_MIN + '판 넘게 모인 ' + cfg.name + ' 기록이 없어요"') + '>' +
           img(c.info.img, 'ar-champ', c.info.name, '--cc:' + COST_VAR(c.cost)) + '<span>' + esc(c.info.name) + '</span><small>' + c.cost + '코</small></button>').join('') + '</div>';
       if (!list.length) h += '<div class="hint">맞는 챔피언이 없어요.</div>';
     } else {
@@ -1649,20 +1714,20 @@
       const u = units[pick], info = champ(pick), base = u.place_sum / u.games;
       const rows = u.items.filter(it => isIt(it.id)).map(it => ({ ...it, avg: avgOf(it), rate: it.n / u.games }));
       h += '<div class="panel" style="margin-top:14px"><div class="em-head">' + img(info.img, 'ar-champ big', info.name, '--cc:' + COST_VAR(costOf(pick))) +
-        '<div><h2>' + esc(info.name) + '에게 어울리는 ' + cfg.name + '</h2><div class="hint">' + esc(info.name) + '이(가) 최종 보드에 있던 ' + u.games.toLocaleString() + '판 · 평균 ' + base.toFixed(2) + '등. ' + cfg.obj + ' 들었을 때 평균 등수가 좋은 순이에요.</div></div></div>' +
+        '<div><h2>' + esc(info.name) + '에게 어울리는 ' + cfg.name + '</h2><div class="hint">' + cfg.obj + ' 들었을 때 평균 등수가 좋은 순이에요.</div></div></div>' +
         tiered(rows, (r, i) => {
           const it = item(r.id);
           return '<div class="ar-row"><div class="em-rank">' + (i + 1) + '</div>' +
             '<div class="ar-main">' + img(it.img, 'em-ico', it.name) + '<div><b>' + esc(it.name) + '</b><small>' + esc((it.desc || '').replace(/<[^>]+>/g, '').slice(0, 80)) + '</small></div></div>' +
             '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(r.avg) + '">' + r.avg.toFixed(2) + '등</b></div>' +
               '<div><small>판수</small><b>' + r.n.toLocaleString() + '판</b></div></div></div>';
-        }, 50, '이 챔피언이 ' + cfg.obj + ' ' + ART_MIN + '판 이상 든 기록이 아직 없어요.') +
+        }, 50, '이 챔피언이 ' + cfg.obj + ' ' + ART_MIN + '판 이상 든 기록이 아직 없어요. 게임이 더 모이면 보여 드릴게요.') +
         '</div>';
     } else if (!champMode && pick && arts.has(pick)) {
       const a = arts.get(pick), info = item(a.id);
       const rows = a.by.map(b => ({ ...b, avg: avgOf(b), rate: b.n / b.games }));
       h += '<div class="panel" style="margin-top:14px"><div class="em-head">' + img(info.img, 'em-ico big', info.name) +
-        '<div><h2>' + esc(info.name) + '이(가) 어울리는 챔피언</h2><div class="hint">' + esc((info.desc || '').replace(/<[^>]+>/g, '').slice(0, 120)) + (info.desc ? ' · ' : '') + '랭커들이 ' + a.uses.toLocaleString() + '번 썼어요. 이 아이템을 들었을 때 평균 등수가 좋은 챔피언 순이에요.</div></div></div>' +
+        '<div><h2>' + esc(info.name) + '이(가) 어울리는 챔피언</h2><div class="hint">' + esc((info.desc || '').replace(/<[^>]+>/g, '').slice(0, 120)) + (info.desc ? ' · ' : '') + '이 아이템을 들었을 때 평균 등수가 좋은 챔피언 순이에요.</div></div></div>' +
         tiered(rows, (b, i) => {
           const c = champ(b.unit);
           return '<div class="ar-row"><div class="em-rank">' + (i + 1) + '</div>' +
