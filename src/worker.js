@@ -385,6 +385,8 @@ const SAME_DECK = 0.65;  // 두 덱의 핵심 챔피언이 65% 이상 겹치면 
 const MIN_SHARE = 0.007; // 전체 보드(게임 수 × 8)의 0.7%보다 적게 나온 덱은 목록에서 뺌 (25개 안팎)
 const STAR3_RATE = 0.5;  // 덱 판의 절반 이상에서 3성이면 "3성 챔피언"
 const EMBLEM_RATE = 0.25; // 덱 판의 25% 이상에서 쓴 상징이면 "상징 덱"으로 표시
+const TRAIT_RATE = 0.4;   // 덱 판의 40% 이상에서 켜진 시너지를 "보통 시너지"로 (처음 본 보드 하나 대신)
+const TRAIT_MIN_GAMES = 10; // 시너지 집계가 이만큼 쌓이기 전에는 처음 본 보드의 시너지를 씀
 const DECK_SUM_COLS = ['games', 'place_sum', 'top4', 'wins', ...['lv7', 'lv8', 'lv9', 'lv10', 's1', 's2', 's3']];
 
 // 결과: rows = 묶은 덱 (판수 많은 순, 각 줄의 ids = 묶인 원래 덱들), of = 원래 덱 → 묶은 덱 이름
@@ -422,6 +424,33 @@ async function deckGroups(env, patch, tiers, matches) {
       groupOf.set(r.id, g);
     }
   }
+  // 묶은 덱마다 시너지별: 켜진 판 수와 인원 수별 판 수 → 보통 시너지(40% 이상 켜짐, 가장 흔한 인원 수)
+  const traitRows = top.length ? (await env.DB
+    .prepare(`SELECT deck, trait, n, MAX(style) AS style, SUM(games) AS games FROM t_deck_traits
+      WHERE patch = ? AND tier IN (${inList(tiers)}) AND deck IN (${inList(top.map(r => r.id))}) GROUP BY deck, trait, n`)
+    .bind(patch, ...tiers, ...top.map(r => r.id)).all()).results : [];
+  const traitAgg = new Map(); // group → trait → { total, byN: Map(n → { games, style }) }
+  traitRows.forEach(r => {
+    const g = groupOf.get(r.deck);
+    const m = traitAgg.get(g) || traitAgg.set(g, new Map()).get(g);
+    const t = m.get(r.trait) || m.set(r.trait, { total: 0, byN: new Map() }).get(r.trait);
+    t.total += r.games;
+    const b = t.byN.get(r.n) || { games: 0, style: 0 };
+    b.games += r.games; b.style = Math.max(b.style, r.style || 0);
+    t.byN.set(r.n, b);
+  });
+  groups.forEach(g => {
+    const m = traitAgg.get(g);
+    if (!m) return;
+    // 시너지 기록이 있는 판 수 (한 판에 한 시너지는 한 번만 세므로 가장 큰 total이 그 수)
+    const counted = Math.max(...[...m.values()].map(t => t.total));
+    if (counted < TRAIT_MIN_GAMES) return;
+    const typical = [...m].filter(([, t]) => t.total >= counted * TRAIT_RATE).map(([id, t]) => {
+      const [n, b] = [...t.byN].sort((x, y) => y[1].games - x[1].games)[0];
+      return { id, n, style: b.style, rate: Math.round(t.total / counted * 100) / 100 };
+    }).sort((a, b) => (b.style - a.style) || (b.n - a.n));
+    if (typical.length) g.row.traits = JSON.stringify(typical);
+  });
   // 덱 판의 절반 이상에서 3성이었던 챔피언 (리롤덱이면 화면에 ★★★로 표시)
   deckUnits.forEach(u => {
     const g = groupOf.get(u.deck);
@@ -713,7 +742,7 @@ async function cleanup(env, now) {
     const patches = (await env.DB.prepare('SELECT DISTINCT patch FROM t_patches UNION SELECT DISTINCT patch FROM deck_examples').all()).results
       .map(r => r.patch).filter(p => /^\d+\./.test(p) && setOf(p) < set);
     if (patches.length) {
-      for (const t of ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 'deck_examples']) {
+      for (const t of ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples']) {
         stmts.push(env.DB.prepare(`DELETE FROM ${t} WHERE patch IN (${inList(patches)})`).bind(...patches));
       }
     }
@@ -753,7 +782,7 @@ const DECK_RULE = 2;
 async function resetDecksIfRuleChanged(env) {
   if (Number(await getMeta(env, 'deck_rule')) === DECK_RULE) return false;
   await env.DB.batch([
-    ...['t_decks', 't_deck_units', 't_deck_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 'deck_examples'].map(t => env.DB.prepare(`DELETE FROM ${t}`)),
+    ...['t_decks', 't_deck_units', 't_deck_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples'].map(t => env.DB.prepare(`DELETE FROM ${t}`)),
     setMeta(env, 'deck_rule', DECK_RULE),
   ]);
   // 첫 화면용으로 미리 만들어 둔 순위도 지움 (예전 덱 이름이 남지 않게)
@@ -764,7 +793,7 @@ async function resetDecksIfRuleChanged(env) {
 // 모으는 티어가 바뀌었으면(다이아몬드 이상만) 뺀 티어의 통계·플레이어 명단을 한 번 지움
 async function dropTiersIfRuleChanged(env) {
   if (Number(await getMeta(env, 'tiers_rule')) === TIERS_RULE) return false;
-  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 'players'];
+  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'players'];
   await env.DB.batch([
     ...tables.map(t => env.DB.prepare(`DELETE FROM ${t} WHERE tier IN (${inList(DROPPED_TIERS)})`).bind(...DROPPED_TIERS)),
     setMeta(env, 'tiers_rule', TIERS_RULE),
@@ -777,7 +806,7 @@ const PATCHES_RULE = 1;
 async function dropOldPatchesIfRuleChanged(env) {
   if (Number(await getMeta(env, 'patches_rule')) === PATCHES_RULE) return false;
   const keep = PATCHES[PATCHES.length - 1].patch;
-  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 'deck_examples'];
+  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples'];
   await env.DB.batch([
     ...tables.map(t => env.DB.prepare(`DELETE FROM ${t} WHERE patch <> ?`).bind(keep)),
     setMeta(env, 'patches_rule', PATCHES_RULE),
@@ -887,7 +916,7 @@ function addMatch(agg, m, patchState) {
   }
   const patch = patchForTime(i.game_datetime, patchState);
   if (!patch) return;
-  if (!agg.has(patch)) agg.set(patch, { matches: 0, units: new Map(), items: new Map(), decks: new Map(), augments: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), examples: [] });
+  if (!agg.has(patch)) agg.set(patch, { matches: 0, units: new Map(), items: new Map(), decks: new Map(), augments: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), deckTraits: new Map(), examples: [] });
   const a = agg.get(patch);
   a.matches++;
   // 게임 데이터에 어떤 항목이 오는지 상태 확인용으로 기록 (증강 포함 여부 등)
@@ -949,6 +978,14 @@ function addMatch(agg, m, patchState) {
         di.n++;
         di.place_sum += place;
       }
+    }
+    // 이 덱에서 켜진 시너지 (시너지·인원 수별 판 수) → 덱의 보통 시너지를 모든 판에서 셈
+    for (const t of p.traits || []) {
+      if (!(t.tier_current > 0)) continue;
+      const tk = d.id + '\n' + t.name + '\n' + t.num_units;
+      let dt = a.deckTraits.get(tk);
+      if (!dt) a.deckTraits.set(tk, dt = { deck: d.id, trait: t.name, n: t.num_units, style: t.style || 0, games: 0 });
+      dt.games++;
     }
     // 상징이 2개 이상 든 보드: 상징 조합별 판 수·등수와, 그때 상징마다 누가 들었는지
     const held = [];
@@ -1072,6 +1109,9 @@ async function save(env, agg, done, now, patchState, tier) {
     stmts.push(...bulkInsert(db, 'INSERT INTO t_deck_emblem_set_units (patch, tier, deck, combo, item, unit, n, place_sum)', 8,
       [...a.emblemSetUnits.values()].map(e => [patch, tier, e.deck, e.combo, e.item, e.unit, e.n, e.place_sum]),
       'ON CONFLICT(patch, tier, deck, combo, item, unit) DO UPDATE SET n = t_deck_emblem_set_units.n + excluded.n, place_sum = t_deck_emblem_set_units.place_sum + excluded.place_sum'));
+    stmts.push(...bulkInsert(db, 'INSERT INTO t_deck_traits (patch, tier, deck, trait, n, style, games)', 7,
+      [...a.deckTraits.values()].map(t => [patch, tier, t.deck, t.trait, t.n, t.style, t.games]),
+      'ON CONFLICT(patch, tier, deck, trait, n) DO UPDATE SET games = t_deck_traits.games + excluded.games, style = excluded.style'));
     stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum)', 6,
       [...a.unitItems.values()].map(i => [patch, tier, i.unit, i.item, i.n, i.place_sum]),
       'ON CONFLICT(patch, tier, unit, item) DO UPDATE SET n = t_unit_items.n + excluded.n, place_sum = t_unit_items.place_sum + excluded.place_sum'));

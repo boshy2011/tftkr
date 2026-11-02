@@ -1,7 +1,7 @@
 // Supabase(Postgres) 표. 서버가 처음 연결할 때 없으면 만듦
 // 시각(ms)은 32비트를 넘으므로 BIGINT
 // 표 구조를 바꾸면 이 번호를 올림 → 다음 수집 때 한 번만 아래 SQL을 실행
-export const SCHEMA_VERSION = '4';
+export const SCHEMA_VERSION = '5';
 
 export const PG_SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
@@ -85,6 +85,13 @@ CREATE TABLE IF NOT EXISTS t_deck_emblem_set_units (
   patch TEXT NOT NULL, tier TEXT NOT NULL, deck TEXT NOT NULL, combo TEXT NOT NULL, item TEXT NOT NULL, unit TEXT NOT NULL,
   n INTEGER NOT NULL, place_sum INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (patch, tier, deck, combo, item, unit)
+);
+
+-- 덱마다 켜진 시너지: 시너지·인원 수(n)별로 몇 판이었는지 (덱의 "보통 시너지"를 모든 판에서 집계)
+CREATE TABLE IF NOT EXISTS t_deck_traits (
+  patch TEXT NOT NULL, tier TEXT NOT NULL, deck TEXT NOT NULL, trait TEXT NOT NULL, n INTEGER NOT NULL,
+  style INTEGER NOT NULL DEFAULT 0, games INTEGER NOT NULL,
+  PRIMARY KEY (patch, tier, deck, trait, n)
 );
 
 -- 전적검색에서 받은 게임 기록 (정리한 JSON). 같은 게임을 Riot에 다시 요청하지 않게 14일 보관
