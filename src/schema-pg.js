@@ -1,7 +1,7 @@
 // Supabase(Postgres) 표. 서버가 처음 연결할 때 없으면 만듦
 // 시각(ms)은 32비트를 넘으므로 BIGINT
 // 표 구조를 바꾸면 이 번호를 올림 → 다음 수집 때 한 번만 아래 SQL을 실행
-export const SCHEMA_VERSION = '7';
+export const SCHEMA_VERSION = '8';
 
 export const PG_SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
@@ -104,6 +104,12 @@ CREATE TABLE IF NOT EXISTS t_deck_traits (
 
 -- 전적검색에서 받은 게임 기록 (정리한 JSON). 같은 게임을 Riot에 다시 요청하지 않게 14일 보관
 CREATE TABLE IF NOT EXISTS match_cache (id TEXT PRIMARY KEY, body TEXT NOT NULL, created BIGINT NOT NULL);
+
+-- 전적검색 로비 평균 티어: 같이 한 사람들의 지금 랭크(솔로 랭크). tier가 NULL이면 랭크 없음. 12시간 동안 다시 묻지 않음
+CREATE TABLE IF NOT EXISTS player_ranks (puuid TEXT PRIMARY KEY, tier TEXT, div TEXT, lp INTEGER, at BIGINT NOT NULL);
+
+-- LP 변화: 검색할 때마다 솔로 랭크 LP와 게임 수(순방+비순방)를 기록. 게임 수가 1 늘어난 두 기록의 차이 = 그 판 LP 변화. 14일 보관
+CREATE TABLE IF NOT EXISTS lp_snaps (puuid TEXT NOT NULL, at BIGINT NOT NULL, games INTEGER NOT NULL, tier TEXT NOT NULL, div TEXT, lp INTEGER NOT NULL, PRIMARY KEY (puuid, at));
 
 -- (지금은 쓰지 않음) 플레이어마다 게임 등수. 전체 성적 화면을 잠깐 만들었다가 뺐음
 CREATE TABLE IF NOT EXISTS player_places (

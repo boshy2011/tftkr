@@ -49,6 +49,7 @@ export default {
       else if (url.pathname === '/api/emblems') res = await handle(() => emblems(url, db.env));
       else if (url.pathname === '/api/artifacts') res = await handle(() => artifacts(url, db.env));
       else if (url.pathname === '/api/item-pairs') res = await handle(() => itemPairs(url, db.env));
+      else if (url.pathname === '/api/lobby-ranks') return await handle(() => lobbyRanks(request, db.env));
       else if (url.pathname === '/api/status') return await handle(() => status({ ...db.env, PROBE: url.searchParams.get('probe') === '1' }));
       else return json({ error: 'not_found' }, 404);
       if (res.status === 200) memPut(url.pathname + url.search, await res.clone().text());
@@ -314,6 +315,8 @@ async function player(url, env) {
     ]);
     const db = await dbOpen;
     const matches = await getMatches(env, r.regional, ids, db && db.env.DB);
+    const solo = (league || []).find(l => l.queueType === 'RANKED_TFT');
+    const lpLog = db && !start ? await lpHistory(db.env.DB, acc.puuid, solo).catch(() => []) : [];
 
     const rank = q => { const i = LEAGUE_ORDER.indexOf(q); return i < 0 ? 99 : i; };
     return json({
@@ -324,6 +327,7 @@ async function player(url, env) {
         wins: l.wins, losses: l.losses, ratedTier: l.ratedTier, ratedRating: l.ratedRating,
       })),
       matches,
+      lpLog,
       // Riot 요청 한도에 걸려 못 받은 게임 수 (화면에서 안내)
       missing: ids.length - matches.length,
       start,
@@ -332,6 +336,102 @@ async function player(url, env) {
   } finally {
     dbOpen.then(db => db && db.close()).catch(() => {});
   }
+}
+
+// 표는 수집이 표 구조 번호가 바뀔 때 만드는데, 그 전에 전적검색이 먼저 쓰면 여기서 만들고 한 번 더 시도
+const LAZY_TABLES = {
+  player_ranks: 'CREATE TABLE IF NOT EXISTS player_ranks (puuid TEXT PRIMARY KEY, tier TEXT, div TEXT, lp INTEGER, at BIGINT NOT NULL)',
+  lp_snaps: 'CREATE TABLE IF NOT EXISTS lp_snaps (puuid TEXT NOT NULL, at BIGINT NOT NULL, games INTEGER NOT NULL, tier TEXT NOT NULL, div TEXT, lp INTEGER NOT NULL, PRIMARY KEY (puuid, at))',
+};
+async function withTable(db, table, fn) {
+  try { return await fn(); } catch (e) {
+    if (e.code !== '42P01') throw e;
+    await db.prepare(LAZY_TABLES[table]).run();
+    return fn();
+  }
+}
+
+// LP 변화: Riot은 판마다 LP 변화를 주지 않아서, 검색·갱신할 때마다 솔로 랭크 LP와 게임 수를 기록해 두고
+// 두 기록 사이 게임 수가 정확히 1 늘었으면 그 차이를 그 한 판의 LP 변화로 봄 (어느 판인지는 화면이 게임 시각으로 맞춤).
+// 티어·단계는 100LP씩 이어 붙인 점수로 바꿔 빼서 승급·강등도 LP로 셈 (다이아 I 100LP = 마스터 0LP)
+const LP_KEEP = 14 * 86400e3;
+const LP_BASE = { IRON: 0, BRONZE: 400, SILVER: 800, GOLD: 1200, PLATINUM: 1600, EMERALD: 2000, DIAMOND: 2400 };
+const lpScore = x => x.tier in LP_BASE ? LP_BASE[x.tier] + ({ IV: 0, III: 100, II: 200, I: 300 }[x.div] || 0) + x.lp : 2800 + x.lp;
+const snapRow = (puuid, l, at) => [puuid, at, (l.wins || 0) + (l.losses || 0), l.tier, l.rank || null, l.leaguePoints || 0];
+async function lpHistory(db, puuid, solo) {
+  const now = Date.now();
+  if (solo && solo.tier) {
+    await withTable(db, 'lp_snaps', () => db.prepare('INSERT INTO lp_snaps (puuid, at, games, tier, div, lp) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING')
+      .bind(...snapRow(puuid, solo, now)).run());
+  }
+  const rows = (await withTable(db, 'lp_snaps', () => db.prepare('SELECT at, games, tier, div, lp FROM lp_snaps WHERE puuid = ? AND at > ? ORDER BY at')
+    .bind(puuid, now - LP_KEEP).all())).results;
+  const log = [];
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1], b = rows[i];
+    if (Number(b.games) - Number(a.games) !== 1) continue;
+    const tierMove = a.tier !== b.tier || a.div !== b.div ? (lpScore(b) > lpScore(a) ? 'up' : 'down') : '';
+    log.push({ from: Number(a.at), to: Number(b.at), delta: lpScore(b) - lpScore(a), move: tierMove });
+  }
+  return log;
+}
+
+// 로비 평균 티어: 화면이 게임에 같이 있던 사람들의 puuid를 보내면 그 사람들의 지금 솔로 랭크를 돌려줌.
+// 받은 랭크는 24시간 보관. 처음 보는 사람은 한 번에 RANK_BUDGET명까지만 Riot에 물어봄 → 화면이 몇 초 뒤 남은 사람을 다시 요청해 채움.
+// Riot 키 한도(지역마다 2분에 100번)를 전적검색·명단 갱신과 같이 써서, 로비 조회는 모든 사람 합쳐 2분에 RANK_WINDOW_MAX번까지만
+// (넘으면 검색한 사람의 랭크·프로필이 비어 나왔음)
+const RANK_FRESH = 24 * 3600e3;
+const RANK_BUDGET = 15;
+const RANK_WINDOW = 120e3, RANK_WINDOW_MAX = 40;
+async function lobbyRanks(request, env) {
+  if (request.method !== 'POST') throw httpError(405, 'bad_query');
+  const body = await request.json().catch(() => ({}));
+  const r = ROUTES[body.region || 'kr'];
+  if (!r) throw httpError(400, 'bad_region');
+  const ids = [...new Set((Array.isArray(body.puuids) ? body.puuids : []).filter(p => typeof p === 'string' && /^[\w-]{20,100}$/.test(p)))].slice(0, 200);
+  const now = Date.now();
+  const ranks = {};
+  if (ids.length) {
+    const read = () => env.DB.prepare(`SELECT puuid, tier, div, lp FROM player_ranks WHERE at > ? AND puuid IN (${inList(ids)})`)
+      .bind(now - RANK_FRESH, ...ids).all();
+    (await withTable(env.DB, 'player_ranks', read)).results.forEach(x => { ranks[x.puuid] = x.tier ? { tier: x.tier, div: x.div, lp: x.lp } : null; });
+  }
+  const want = ids.filter(id => !(id in ranks));
+  // 2분 창마다 쓴 횟수를 meta에 "창 시작,횟수"로 둠 (동시에 들어오면 조금 넘칠 수 있지만 Riot이 막으면 그때 멈춤)
+  let [winAt, used] = want.length ? String(await getMeta(env, 'rank_window') || '0,0').split(',').map(Number) : [0, 0];
+  if (now - winAt > RANK_WINDOW) { winAt = now; used = 0; }
+  const ask = want.slice(0, Math.max(0, Math.min(RANK_BUDGET, RANK_WINDOW_MAX - used)));
+  if (ask.length) await setMeta(env, 'rank_window', winAt + ',' + (used + ask.length)).run();
+  const got = [], snaps = [];
+  // 이번 창을 다 썼으면 창이 끝날 때까지 기다리라고 알려 줌
+  let limited = false, waitMs = want.length && !ask.length ? winAt + RANK_WINDOW - now : 0;
+  // 4명씩 (Cloudflare 동시 연결 6개 제한 안에서 DB 연결을 남겨 둠), Riot 1초 20번 한도도 넘지 않게 조금씩 쉬면서
+  for (let i = 0; i < ask.length && !limited; i += 4) {
+    if (i) await new Promise(res => setTimeout(res, 250));
+    await Promise.all(ask.slice(i, i + 4).map(async p => {
+      try {
+        const l = (await riot(env, `https://${r.platform}.api.riotgames.com/tft/league/v1/by-puuid/${p}`) || []).find(x => x.queueType === 'RANKED_TFT');
+        const v = l && l.tier ? { tier: l.tier, div: l.rank, lp: l.leaguePoints } : null;
+        ranks[p] = v;
+        got.push([p, v && v.tier, v && v.div, v && v.lp, now]);
+        // 같이 한 사람의 LP도 기록해 두면 그 사람을 나중에 검색했을 때 LP 변화를 더 많이 맞출 수 있음
+        if (v) snaps.push(snapRow(p, l, now));
+      } catch (e) {
+        if (e.code === 'rate_limited' || e.code === 'bad_key') limited = true;
+      }
+    }));
+  }
+  if (got.length) {
+    await env.DB.batch(bulkInsert(env.DB, 'INSERT INTO player_ranks (puuid, tier, div, lp, at)', 5, got,
+      'ON CONFLICT(puuid) DO UPDATE SET tier = excluded.tier, div = excluded.div, lp = excluded.lp, at = excluded.at'));
+  }
+  if (snaps.length) {
+    await withTable(env.DB, 'lp_snaps', () => env.DB.batch(bulkInsert(env.DB, 'INSERT INTO lp_snaps (puuid, at, games, tier, div, lp)', 6, snaps, 'ON CONFLICT DO NOTHING')))
+      .catch(() => {});
+  }
+  // Riot이 한도에 걸렸다고 하면 30초 쉬었다가
+  if (limited) waitMs = Math.max(waitMs, 30e3);
+  return json({ ranks, pending: ids.filter(id => !(id in ranks)).length, waitMs });
 }
 
 /* ---------- 통계 조회 ---------- */
@@ -843,6 +943,9 @@ async function cleanup(env, now) {
   const stmts = [env.DB.prepare('DELETE FROM seen WHERE created < ?').bind(now - SEEN_KEEP_DAYS * 86400e3)];
   // 전적검색용 게임 기록은 14일 보관
   stmts.push(env.DB.prepare('DELETE FROM match_cache WHERE created < ?').bind(now - 14 * 86400e3));
+  // 로비 평균 티어용 랭크는 3일 지나면 지움 (12시간 지나면 어차피 다시 물음)
+  stmts.push(env.DB.prepare('DELETE FROM player_ranks WHERE at < ?').bind(now - 3 * 86400e3));
+  stmts.push(env.DB.prepare('DELETE FROM lp_snaps WHERE at < ?').bind(now - LP_KEEP));
   // 플레이어 등수 기록(player_places)은 전체 성적 화면을 빼면서 더 쓰지 않음 → 남은 줄 정리
   stmts.push(env.DB.prepare('DELETE FROM player_places WHERE played < ?').bind(now));
   if (set) {
