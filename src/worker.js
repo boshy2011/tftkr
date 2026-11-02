@@ -96,14 +96,28 @@ async function withDb(env, schema = false) {
 
 // 서버 메모리 임시 저장 (같은 서버 인스턴스 안에서만, 1분). 수집이 매분이라 1분 지나면 새로 읽음
 const MEM_TTL = 60e3;
+// 메모리에 보관하는 응답 크기 합계 한도. 개수만 세면 큰 응답(상징 추천 1~3MB)이 쌓여
+// 서버 메모리 한도(128MB)를 넘고 "Worker exceeded resource limits"(1102)로 요청이 끊겼음
+const MEM_MAX_BYTES = 16e6, MEM_ITEM_MAX = 4e6;
 const mem = new Map();
+let memBytes = 0;
 function memGet(key) {
   const e = mem.get(key);
   return e && Date.now() - e.at < MEM_TTL ? e.body : null;
 }
-function memPut(key, body) {
-  if (mem.size > 300) mem.clear();
-  mem.set(key, { at: Date.now(), body });
+// size: 글자 수 (덱 묶음처럼 글이 아닌 값은 대략 200KB로 셈)
+function memPut(key, body, size = typeof body === 'string' ? body.length : 2e5) {
+  if (size > MEM_ITEM_MAX) return;
+  const old = mem.get(key);
+  if (old) { memBytes -= old.size; mem.delete(key); }
+  // 오래된 것(먼저 넣은 것)부터 버려서 합계를 한도 아래로
+  for (const [k, e] of mem) {
+    if (memBytes + size <= MEM_MAX_BYTES && Date.now() - e.at < MEM_TTL) break;
+    memBytes -= e.size;
+    mem.delete(k);
+  }
+  mem.set(key, { at: Date.now(), body, size });
+  memBytes += size;
 }
 function jsonText(text, maxAge) {
   return new Response(text, { headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': `public, max-age=${maxAge}` } });
@@ -387,7 +401,11 @@ const GROUP_TOP = 150;   // 판수 상위 150개 덱만 묶음 (그 아래는 �
 const CORE_RATE = 0.5;   // 핵심 챔피언: 그 덱 판의 절반 이상에 들어간 챔피언
 const SAME_DECK = 0.65;  // 두 덱의 핵심 챔피언이 65% 이상 겹치면 같은 덱
 const MIN_SHARE = 0.007; // 전체 보드(게임 수 × 8)의 0.7%보다 적게 나온 덱은 목록에서 뺌 (25개 안팎)
-const STAR3_RATE = 0.5;  // 덱 판의 절반 이상에서 3성이면 "3성 챔피언"
+// "3성 챔피언": 1~3코스트이고, 덱 판의 40% 이상에 들어가고, 들어간 판의 30% 이상에서 3성인 챔피언 (화면은 리롤덱에만 ★★★)
+// - 덱 전체 판 기준이면 렝가처럼 덱 판의 66%에 들어가 그중 70%가 3성이어도 46%로 빠졌음
+// - 50% 기준이면 3코 리롤(트리스타나 약 50%)이나 여러 야수를 나눠 3성 만드는 덱(32~35%)이 별이 하나도 없었음.
+//   리롤덱 판정(3성 캐리 35% 이상)과 맞춰 30%로
+const STAR3_RATE = 0.3, STAR3_SEEN = 0.4, STAR3_MAX_RARITY = 2;
 const EMBLEM_RATE = 0.25; // 덱 판의 25% 이상에서 쓴 상징이면 "상징 덱"으로 표시
 const TRAIT_RATE = 0.2;   // 덱 판의 20% 이상에서 켜진 시너지까지 보냄 (화면은 40% 이상만 보여 주고, 상징 추천은 20% 이상을 계산에 씀)
 const TRAIT_MIN_GAMES = 10; // 시너지 집계가 이만큼 쌓이기 전에는 처음 본 보드의 시너지를 씀
@@ -481,8 +499,10 @@ async function deckGroups(env, patch, tiers, matches) {
     g.row.units = [...g.ug].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([id, n]) => ({ id, rate: rate(n, g.row.games) }));
     // 핵심 챔피언(덱 판의 절반 이상 등장) 중 5코스트 수 → 화면에서 8렙/9렙 덱을 가르는 데 씀
     g.row.five = [...g.ug].filter(([id, n]) => n >= g.row.games * CORE_RATE && RARITY_COST[g.rarity.get(id)] === 5).length;
-    g.row.stars3 = [...g.s3].filter(([, n]) => n >= g.row.games * STAR3_RATE).sort((a, b) => b[1] - a[1])
-      .map(([id, n]) => ({ id, rate: rate(n, g.row.games) }));
+    // rate = 그 챔피언이 들어간 판 중 3성 비율
+    g.row.stars3 = [...g.s3].map(([id, n]) => [id, n, g.ug.get(id) || 0])
+      .filter(([id, n, seen]) => (g.rarity.get(id) || 0) <= STAR3_MAX_RARITY && seen >= g.row.games * STAR3_SEEN && n >= seen * STAR3_RATE).sort((a, b) => b[1] - a[1])
+      .map(([id, n, seen]) => ({ id, rate: rate(n, seen) }));
     // 덱 판의 25% 이상에서 쓴 상징 (많이 쓴 순 2개): 상징, 쓴 비율, 가장 많이 든 챔피언과 그 비율
     g.row.emblems = [...(g.em || [])].filter(([, x]) => x.n >= g.row.games * EMBLEM_RATE).sort((a, b) => b[1].n - a[1].n).slice(0, 2)
       .map(([id, x]) => {
@@ -575,8 +595,9 @@ async function emblems(url, env) {
       combos.set(k, c);
     });
   (await env.DB
+    // 1판짜리 줄이 대부분이라 DB에서 2판 이상만 읽음 (다 읽으면 수만 줄이 되어 서버 처리 한도를 넘김)
     .prepare(`SELECT deck, combo, item, unit, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_emblem_set_units
-      WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY deck, combo, item, unit`)
+      WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY deck, combo, item, unit HAVING SUM(n) >= 2`)
     .bind(patch, ...tiers).all()).results.forEach(r => {
       const deckId = groups.of[r.deck];
       if (!deckId) return;
@@ -588,7 +609,35 @@ async function emblems(url, env) {
   const used = new Set([...list.flatMap(e => e.decks.map(d => d.deck)), ...[...combos.values()].map(c => c.deck)]);
   const decks = {};
   groups.rows.forEach(r => { if (used.has(r.id)) decks[r.id] = r; });
-  return json({ patch, emblems: list, decks, combos: [...combos.values()], comboHolders: [...comboHolders.values()] }, 200, 120);
+  // 상징 2개 이상 조합을 누가 들었는지: 1판짜리 줄이 대부분(약 90%)이라 응답이 3MB를 넘어 서버 처리 한도를 넘김 → 2판 이상만
+  const comboHolderList = [...comboHolders.values()].filter(h => h.n >= 2);
+  // 상징을 가장 많이 든 챔피언이 그 덱에서 많이 든 아이템 ID (상징 제외, 많이 든 순 3개):
+  // 화면에서 "상징 포함 3템"을 바로 보여 주는 데 씀. 키 = 묶은 덱 + '|' + 챔피언. 필요한 짝만 보냄
+  const want = new Set([...list.flatMap(e => e.decks.filter(d => d.holders[0]).map(d => d.deck + '|' + d.holders[0].unit)),
+    ...comboHolderList.map(h => h.deck + '|' + h.unit)]);
+  const holderUnits = [...new Set([...want].map(k => k.split('|').pop()))];
+  const rawDecks = groups.rows.filter(r => used.has(r.id)).flatMap(r => r.ids || [r.id]);
+  const holderItems = {};
+  if (holderUnits.length && rawDecks.length) {
+    const acc = new Map();
+    (await env.DB
+      .prepare(`SELECT deck, unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_unit_items
+        WHERE patch = ? AND tier IN (${inList(tiers)}) AND deck IN (${inList(rawDecks)}) AND unit IN (${inList(holderUnits)}) AND item NOT LIKE '%Emblem%'
+        GROUP BY deck, unit, item`)
+      .bind(patch, ...tiers, ...rawDecks, ...holderUnits).all()).results.forEach(r => {
+        const deckId = groups.of[r.deck];
+        if (!deckId) return;
+        const k = deckId + '|' + r.unit;
+        if (!want.has(k)) return;
+        const m = acc.get(k) || new Map();
+        const x = m.get(r.item) || { id: r.item, n: 0, place_sum: 0 };
+        x.n += r.n; x.place_sum += r.place_sum;
+        m.set(r.item, x);
+        acc.set(k, m);
+      });
+    for (const [k, m] of acc) holderItems[k] = [...m.values()].sort((a, b) => b.n - a.n).slice(0, 3).map(x => x.id);
+  }
+  return json({ patch, emblems: list, decks, combos: [...combos.values()], comboHolders: comboHolderList, holderItems }, 200, 120);
 }
 
 /* ---------- 유물 추천 ---------- */

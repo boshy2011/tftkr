@@ -501,9 +501,13 @@
       const form = variant ? (champInfo[variant].traits || [])[0] : '';
       const rate = star.get(id);
       return '<span class="mu' + (rate ? ' s3' : '') + '" data-unit="' + esc(id) + '"' + (variant ? ' data-variant="' + esc(variant) + '"' : '') + '>' +
-        (rate ? '<i title="' + Math.round(rate * 100) + '% 판에서 3성">★★★</i>' : '') +
+        (rate ? '<i title="' + Math.round(rate * 100) + '% 판에서 3성 (이 챔피언이 나온 판 기준)">★★★</i>' : '') +
         (info.img ? '<img src="' + esc(info.img) + '" alt="' + esc(info.name + (rate ? ' 3성' : '')) + '" loading="lazy" decoding="async" style="--cc:' + COST_VAR(costOf(id)) + '"' + onErr(info.img) + '>' : '') +
-        (emOf.has(id) ? (() => { const e = emOf.get(id), x = item(e.id); return '<b class="emb" title="' + esc(x.name) + ' · 이 챔피언이 ' + Math.round(e.holderRate * 100) + '%">' + (x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '"' + onErr(x.img) + '>' : '') + '</b>'; })() : '') +
+        (emOf.has(id) && emOf.get(id).build ? (() => { const b = emOf.get(id).build;
+          // 상징 추천: 상징 포함 3템을 그림 바로 아래에 (첫 칸 상징)
+          return '<b class="mu-build" title="추천 3템: ' + esc(b.map(x => item(x).name).join(' + ')) + '">' +
+            b.map(x => { const t = item(x); return t.img ? '<img class="' + (/Emblem/i.test(x) ? 'emb-i' : '') + '" src="' + esc(t.img) + '" alt="' + esc(t.name) + '"' + onErr(t.img) + '>' : ''; }).join('') + '</b>'; })()
+        : emOf.has(id) ? (() => { const e = emOf.get(id), x = item(e.id); return '<b class="emb" title="' + esc(x.name) + ' · 이 챔피언이 ' + Math.round(e.holderRate * 100) + '%">' + (x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '"' + onErr(x.img) + '>' : '') + '</b>'; })() : '') +
         (form ? '<em>' + esc(form) + '</em>' : '') + '</span>';
     }).join('') + '</div>';
   }
@@ -1377,13 +1381,23 @@
   }
 
   // "○○ 상징 → [챔피언] 62% · 2.40등" : 이 덱에서 그 상징을 든 챔피언과 비율, 그때 평균 등수
-  function emblemHolders(p, deck, showEmblemStats) {
+  // 상징을 가장 많이 든 챔피언의 3템 구성: 고른 상징 중 이 챔피언이 주로 드는 것 + 그 덱에서 이 챔피언이 많이 든 아이템으로 3칸을 채움
+  function emblemBuild(deck, unit, allPer) {
+    const d = emView.data || {};
+    const emblems = allPer.filter(q => q.x.holders && q.x.holders[0] && q.x.holders[0].unit === unit).map(q => q.e.id);
+    const items = ((d.holderItems || {})[deck.id + '|' + unit] || []).filter(id => !emblems.includes(id));
+    const build = emblems.concat(items).slice(0, 3);
+    return build.length >= 2 ? build : null;
+  }
+
+  function emblemHolders(p, deck, showEmblemStats, allPer) {
     const it = item(p.e.id), label = emblemName(p.e.id);
-    const holders = (p.x.holders || []).map(h => {
+    const holders = (p.x.holders || []).map((h, hi) => {
       const c = champ(h.unit), variant = unitVariant(h.unit, deck.traits);
-      return '<span class="em-holder" data-unit="' + esc(h.unit) + '"' + (variant ? ' data-variant="' + esc(variant) + '"' : '') + '>' +
+      return '<span class="em-holder' + (hi === 0 ? ' main' : '') + '" data-unit="' + esc(h.unit) + '"' + (variant ? ' data-variant="' + esc(variant) + '"' : '') + '>' +
         img(c.img, 'em-hold-img', c.name, '--cc:' + COST_VAR(costOf(h.unit))) +
-        '<span>' + esc(unitName({ id: h.unit, variant })) + '</span><small>' + Math.round(h.n / p.x.n * 100) + '% · ' + (h.place_sum / h.n).toFixed(1) + '등</small></span>';
+        '<span>' + esc(unitName({ id: h.unit, variant })) + '</span><small>' + Math.round(h.n / p.x.n * 100) + '% · ' + (h.place_sum / h.n).toFixed(1) + '등</small>' +
+'</span>';
     }).join('');
     return '<div class="em-line"><span class="em-line-head">' + img(it.img, 'em-ico', it.name) + esc(label) +
       (showEmblemStats ? ' <b>' + (p.x.place_sum / p.x.n).toFixed(2) + '등</b> · ' + p.x.n + '판' : '') + ' <i>→ 누구에게</i></span>' +
@@ -1517,7 +1531,7 @@
               (r.style ? '<span class="style-tag ' + r.style + '">' + STYLE_LABEL[r.style] + '</span>' : '<span class="style-wait">집계 중</span>') + '</div>' +
               // 고른 상징마다 가장 많이 든 챔피언 그림에 상징을 붙여서, 누구에게 주는지 한눈에 보이게
               (r.sample.length ? '<div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3,
-                r.per.filter(p => p.x.holders && p.x.holders[0]).map(p => ({ id: p.e.id, holder: p.x.holders[0].unit, holderRate: p.x.holders[0].n / p.x.n, always: true })), r.slots) +
+                r.per.filter(p => p.x.holders && p.x.holders[0]).map(p => ({ id: p.e.id, holder: p.x.holders[0].unit, holderRate: p.x.holders[0].n / p.x.n, always: true, build: emblemBuild(r, p.x.holders[0].unit, r.per) })), r.slots) +
                 traitChips(r.traits, 8, r.bumps) + '</div>' : '') +
             '</div>' +
             '<div class="em-stats">' +
@@ -1526,7 +1540,7 @@
               '<span class="chev">' + (open ? '▴' : '▾') + '</span>' +
             '</div>' +
             // 상징마다 누구에게 줬는지 (그 덱에서 그 상징을 든 챔피언, 많이 든 순)
-            '<div class="em-per">' + r.per.map(p => emblemHolders(p, r, picked.length > 1)).join('') + '</div>' +
+            '<div class="em-per">' + r.per.map(p => emblemHolders(p, r, picked.length > 1, r.per)).join('') + '</div>' +
             '</div>' + (open ? emDetailHtml(r.id, true) : '');
         }).join('') + '</div>' : '<div class="hint">' + (picked.length > 1 ? '고른 상징을 모두 함께 넣은 판이 ' + COMBO_MIN + '판 이상인 덱이 아직 없어요. 함께 넣은 판은 이제부터 모아서, 게임이 쌓이면 보여 드릴게요.'
             : allRows.length ? '이 상징을 ' + EMBLEM_MIN + '판 이상 쓴 덱이 아직 없어요. 게임이 더 모이면 보여 드릴게요.' : '아직 기록이 없어요.') + '</div>') + '</div>';
@@ -1631,6 +1645,7 @@
   const arViews = {};
   Object.keys(AR_KINDS).forEach(k => { arViews[k] = { data: null, tiers: '', mode: 'champ', pick: null, q: '', loading: false }; });
   const ART_MIN = 50; // 그 챔피언이 그 아이템을 든 판이 50판보다 적으면 숫자가 흔들려서 뺌
+  const PAIR_MIN = 10; // 같이 든 아이템: 그 조합이 10판 이상일 때만 (2026-11-02부터 모으기 시작)
 
   async function showArtifacts(k) {
     const cfg = AR_KINDS[k], v = arViews[k], box = $(cfg.box);
@@ -1710,6 +1725,28 @@
 
     // 아래 칸: 고른 것의 결과
     const pick = v.pick;
+    // 같이 들면 좋은 아이템: 고른 챔피언(또는 아이템)의 조합 기록을 처음 한 번 받아 두고, 오면 다시 그림
+    v.pairs = v.pairs || {};
+    const pairKey = pick ? (champMode ? 'unit=' : 'item=') + pick + '|' + v.tiers : '';
+    if (pick && !v.pairs[pairKey]) {
+      v.pairs[pairKey] = { loading: true, list: [] };
+      api('/api/item-pairs?tiers=' + v.tiers + '&' + (champMode ? 'unit=' : 'item=') + encodeURIComponent(pick))
+        .then(r => { v.pairs[pairKey] = { list: r.pairs || [] }; })
+        .catch(() => { v.pairs[pairKey] = { list: [], failed: true }; })
+        .then(() => { if (v.pick === pick && $(cfg.box).isConnected) { const y = window.scrollY; renderArtifacts(k); window.scrollTo(0, y); } });
+    }
+    const pairInfo = v.pairs[pairKey] || { list: [] };
+    // 그 챔피언이 그 유물·찬템과 같이 든 아이템 중 PAIR_MIN판 이상, 평균 등수가 좋은 순 3개
+    const pairLine = (unitId, itemId) => {
+      if (pairInfo.loading) return '<div class="ar-pairs"><small>같이 든 아이템 불러오는 중…</small></div>';
+      const best = pairInfo.list.filter(p => p.unit === unitId && p.item === itemId && p.n >= PAIR_MIN)
+        .map(p => ({ ...p, avg: p.place_sum / p.n })).sort(byAvg).slice(0, 3);
+      if (!best.length) return '<div class="ar-pairs"><span class="ar-pairs-h">같이 들면 좋은 아이템</span><small>기록을 모으는 중이에요</small></div>';
+      return '<div class="ar-pairs"><span class="ar-pairs-h">같이 들면 좋은 아이템</span>' + best.map(p => {
+        const o = item(p.other);
+        return '<span class="ar-pair">' + img(o.img, 'ar-pair-ico', o.name) + '<span>' + esc(o.name) + '</span><small class="' + cls(p.avg) + '">' + p.avg.toFixed(2) + '등</small><small>' + p.n + '판</small></span>';
+      }).join('') + '</div>';
+    };
     if (champMode && pick && units[pick]) {
       const u = units[pick], info = champ(pick), base = u.place_sum / u.games;
       const rows = u.items.filter(it => isIt(it.id)).map(it => ({ ...it, avg: avgOf(it), rate: it.n / u.games }));
@@ -1719,7 +1756,7 @@
           const it = item(r.id);
           return '<div class="ar-row"><div class="em-rank">' + (i + 1) + '</div>' +
             '<div class="ar-main">' + img(it.img, 'em-ico', it.name) + '<div><b>' + esc(it.name) + '</b><small>' + esc((it.desc || '').replace(/<[^>]+>/g, '').slice(0, 80)) + '</small></div></div>' +
-            '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(r.avg) + '">' + r.avg.toFixed(2) + '등</b></div>' +
+            pairLine(pick, r.id) + '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(r.avg) + '">' + r.avg.toFixed(2) + '등</b></div>' +
               '<div><small>판수</small><b>' + r.n.toLocaleString() + '판</b></div></div></div>';
         }, 50, '이 챔피언이 ' + cfg.obj + ' ' + ART_MIN + '판 이상 든 기록이 아직 없어요. 게임이 더 모이면 보여 드릴게요.') +
         '</div>';
@@ -1732,7 +1769,7 @@
           const c = champ(b.unit);
           return '<div class="ar-row"><div class="em-rank">' + (i + 1) + '</div>' +
             '<div class="ar-main" data-unit="' + esc(b.unit) + '">' + img(c.img, 'ar-champ', c.name, '--cc:' + COST_VAR(costOf(b.unit))) + '<div><b>' + esc(c.name) + '</b><small>' + costOf(b.unit) + '코스트 · 평소 평균 ' + b.base.toFixed(2) + '등</small></div></div>' +
-            '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(b.avg) + '">' + b.avg.toFixed(2) + '등</b></div>' +
+            pairLine(b.unit, pick) + '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(b.avg) + '">' + b.avg.toFixed(2) + '등</b></div>' +
               '<div><small>판수</small><b>' + b.n.toLocaleString() + '판</b></div></div></div>';
         }, 30, '이 아이템을 ' + ART_MIN + '판 이상 든 챔피언이 아직 없어요.') +
         '</div>';

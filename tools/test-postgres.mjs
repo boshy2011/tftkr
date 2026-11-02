@@ -100,6 +100,8 @@ ok(Number(seen) === 2, `처리한 게임 기록: ${seen}개`);
 await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) VALUES ('18.5c', 'DIAMOND', $1, 'TFT18_Sett', 'TFT18_Item_BrawlerEmblem', 3, 9)", [d0.id]);
 const em = await read(await w.emblems(new URL('https://x/api/emblems?tiers=DIAMOND'), env));
 ok(em.emblems.length === 1 && em.emblems[0].uses === 3 && em.decks[d0.id] && em.decks[d0.id].games === 16, `상징 추천: ${JSON.stringify(em.emblems.map(e => [e.id, e.uses, e.decks.length]))}`);
+const hi = em.holderItems[d0.id + '|TFT18_Sett'] || [];
+ok(hi.length === 3 && hi.every(i => typeof i === 'string' && !/Emblem/.test(i)), `상징 든 챔피언의 덱 아이템 (상징 제외, ID만): ${hi.map(i => i.replace(/.*Item_/, '')).join(', ')}`);
 // 덱 시너지 집계: 모든 판에서 시너지·인원별 판 수가 쌓이고, 20판 이상이면 덱 목록의 시너지가 집계 값으로
 const tr = (await pgl.query("SELECT trait, n, style, games FROM t_deck_traits WHERE deck = $1 ORDER BY games DESC", [d0.id])).rows;
 ok(tr.length === 1 && tr[0].trait === 'TFT18_Brawler' && Number(tr[0].n) === 4 && Number(tr[0].games) === 16, `덱 시너지 집계: ${JSON.stringify(tr)}`);

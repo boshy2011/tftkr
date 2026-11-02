@@ -284,6 +284,14 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 /* 상징을 든 챔피언: 그림 오른쪽 아래 구석에 상징 */
 .deck-comp .mini .emb { position: absolute; right: -4px; bottom: -4px; z-index: 1; width: 45%; max-width: 20px; aspect-ratio: 1; border-radius: 50%; background: rgba(15, 20, 30, 0.9); padding: 1px; }
 .deck-comp .mini .emb img { width: 100%; height: 100%; border: 0; border-radius: 50%; }
+/* 상징 추천: 상징을 든 챔피언 그림 바로 아래 3템 (첫 칸 상징, 금색 테두리) */
+/* 그림 칸(46px)보다 조금 넓게 가운데 맞춤 → 아이콘 20px (바로 옆 칸 아래는 비어 있어서 겹치지 않음) */
+.deck-comp .mini .mu-build { display: flex; justify-content: center; gap: 2px; margin: 3px -10px 0; position: relative; z-index: 1; }
+.deck-comp .mini .mu-build img { width: 20px; height: 20px; flex: none; border: 0; border-radius: 4px; }
+@media (max-width: 640px) {
+  .deck-comp .mini .mu-build img { width: 16px; height: 16px; }
+}
+.deck-comp .mini .mu-build img.emb-i { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 1px var(--accent); }
 /* 덱 이름 아래 상징 태그 */
 .em-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .em-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px 2px 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--chip, transparent); font-size: 11.5px; line-height: 1.3; white-space: nowrap; }
@@ -491,6 +499,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .em-holder { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 2px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: help; }
 .em-holder small { font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .em-hold-img { width: 24px; height: 24px; border-radius: 999px; border: 2px solid var(--cc); object-fit: cover; }
+.em-holder.main { border-color: var(--accent); }
 .em-per span { display: inline-flex; align-items: center; gap: 4px; }
 .em-per .em-ico { width: 18px; height: 18px; border-radius: 4px; }
 .em-per b { color: var(--ink); font-family: var(--mono); font-weight: 600; }
@@ -516,7 +525,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .ar-champ { width: 30px; height: 30px; border-radius: 999px; border: 2px solid var(--cc); object-fit: cover; flex: none; }
 .ar-champ.big { width: 48px; height: 48px; }
 .ar-list { display: flex; flex-direction: column; }
-.ar-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.ar-row { display: grid; grid-template-columns: 28px minmax(150px, 0.8fr) minmax(0, 1.6fr) auto; gap: 8px 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
 .ar-row .em-rank { font-family: var(--mono); color: var(--muted); font-size: 13px; }
 .ar-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ar-main b { font-size: 14px; }
@@ -528,6 +537,14 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .ar-stats b { font-family: var(--mono); font-size: 15px; }
 .ar-stats .diff { font-size: 11px; font-family: var(--mono); }
 .ar-note { margin-top: 10px; }
+/* 같이 들면 좋은 아이템 (유물·찬템 줄 아래) */
+.ar-pairs { grid-column: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--muted); }
+.ar-pairs-h { font-weight: 700; color: var(--ink); margin-right: 2px; }
+.ar-pair { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink); }
+.ar-pair small { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ar-pair small.good { color: var(--good); }
+.ar-pair small.bad { color: var(--bad); }
+.ar-pair-ico { width: 20px; height: 20px; border-radius: 5px; }
 .ar-group { margin: 14px 0 2px; font-size: 13px; font-weight: 700; color: var(--ink); }
 .ar-group small { font-weight: 400; font-size: 12px; margin-left: 6px; }
 @media (max-width: 640px) {
@@ -535,6 +552,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   .ar-search { width: 100%; }
   .ar-row { grid-template-columns: 22px minmax(0, 1fr); }
   .ar-stats { grid-column: 2; justify-content: flex-start; text-align: left; gap: 16px; }
+  .ar-pairs { grid-column: 2; }
 }
 .panel .em-clear { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; padding: 7px 16px; font-size: 14px; font-weight: 700; color: var(--ink); background: var(--bg); border: 1px solid var(--accent); border-radius: 999px; box-shadow: inset 0 -2px 0 var(--accent); }
 .panel .em-clear:hover { background: var(--accent); color: var(--accent-ink, #111); }
@@ -757,7 +775,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261102-119"></script>
+<script src="/app.js?v=20261102-126"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
