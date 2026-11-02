@@ -397,7 +397,7 @@ async function deckGroups(env, patch, tiers, matches) {
   const top = all.slice(0, GROUP_TOP);
   const core = new Map(top.map(r => [r.id, new Set()]));
   const deckUnits = top.length ? (await env.DB
-    .prepare(`SELECT deck, unit, SUM(games) AS games, SUM(s3) AS s3 FROM t_deck_units
+    .prepare(`SELECT deck, unit, MAX(rarity) AS rarity, SUM(games) AS games, SUM(s3) AS s3 FROM t_deck_units
       WHERE patch = ? AND tier IN (${inList(tiers)}) AND deck IN (${inList(top.map(r => r.id))}) GROUP BY deck, unit`)
     .bind(patch, ...tiers, ...top.map(r => r.id)).all()).results : [];
   const games = new Map(top.map(r => [r.id, r.games]));
@@ -417,13 +417,18 @@ async function deckGroups(env, patch, tiers, matches) {
       best.row.ids.push(r.id);
       groupOf.set(r.id, best);
     } else {
-      const g = { core: c, row: { ...r, ids: [r.id] }, s3: new Map() };
+      const g = { core: c, row: { ...r, ids: [r.id] }, s3: new Map(), ug: new Map(), rarity: new Map() };
       groups.push(g);
       groupOf.set(r.id, g);
     }
   }
   // 덱 판의 절반 이상에서 3성이었던 챔피언 (리롤덱이면 화면에 ★★★로 표시)
-  deckUnits.forEach(u => { const g = groupOf.get(u.deck); g.s3.set(u.unit, (g.s3.get(u.unit) || 0) + (u.s3 || 0)); });
+  deckUnits.forEach(u => {
+    const g = groupOf.get(u.deck);
+    g.s3.set(u.unit, (g.s3.get(u.unit) || 0) + (u.s3 || 0));
+    g.ug.set(u.unit, (g.ug.get(u.unit) || 0) + (u.games || 0));
+    g.rarity.set(u.unit, Math.max(g.rarity.get(u.unit) || 0, u.rarity || 0));
+  });
   // 덱에서 쓴 상징: 상징마다 든 판 수와, 챔피언별로 누가 들었는지
   const emblemRows = top.length ? (await env.DB
     .prepare(`SELECT deck, unit, item, SUM(n) AS n FROM t_deck_unit_items
@@ -439,6 +444,8 @@ async function deckGroups(env, patch, tiers, matches) {
   });
   const rate = (n, of) => Math.round(n / of * 100) / 100;
   groups.forEach(g => {
+    // 핵심 챔피언(덱 판의 절반 이상 등장) 중 5코스트 수 → 화면에서 8렙/9렙 덱을 가르는 데 씀
+    g.row.five = [...g.ug].filter(([id, n]) => n >= g.row.games * CORE_RATE && RARITY_COST[g.rarity.get(id)] === 5).length;
     g.row.stars3 = [...g.s3].filter(([, n]) => n >= g.row.games * STAR3_RATE).sort((a, b) => b[1] - a[1])
       .map(([id, n]) => ({ id, rate: rate(n, g.row.games) }));
     // 덱 판의 25% 이상에서 쓴 상징 (많이 쓴 순 2개): 상징, 쓴 비율, 가장 많이 든 챔피언과 그 비율

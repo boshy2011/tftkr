@@ -438,7 +438,10 @@
     champs: { type: 'units', noun: '챔피언' },
     items: { type: 'items', noun: '아이템' },
   };
-  // 덱 운영 방식: 최종 보드에 1·2·3코스트 3성이 자주 있으면 리롤덱, 아니면 최종 레벨로 8렙·9렙 덱
+  // 덱 운영 방식: 최종 보드에 1·2·3코스트 3성이 자주 있으면 리롤덱.
+  // 아니면 9렙 덱 = 핵심 챔피언에 5코스트가 2명 이상이거나(5코스트를 여럿 찾으려면 9렙이 필요)
+  // 최종 레벨이 9 이상인 판이 70% 이상. 그 밖에는 8렙 덱 (4코스트 캐리 덱은 이기면 9렙까지 가서
+  // 최종 레벨만 보면 9렙으로 잘못 잡혔음). 7렙에서 끝나는 판이 절반 이상이면 7렙
   const STYLE_LABEL = { r1: '1코 리롤', r2: '2코 리롤', r3: '3코 리롤', l7: '7렙', l8: '8렙', l9: '9렙' };
   function deckStyle(r) {
     const lv = [r.lv7, r.lv8, r.lv9, r.lv10].map(n => n || 0);
@@ -449,7 +452,8 @@
     three.forEach((x, i) => { if (x >= three[best]) best = i; });
     if (three[best] >= 0.35) return 'r' + (best + 1);
     if (lv[0] / total >= 0.5) return 'l7';
-    return (lv[2] + lv[3]) / total >= 0.5 ? 'l9' : 'l8';
+    if ((r.five || 0) >= 2) return 'l9';
+    return (lv[2] + lv[3]) / total >= 0.7 ? 'l9' : 'l8';
   }
   // 아이템 종류 (Riot 아이템 ID로 구분). 재료 아이템과 물약은 순위에서 뺌
   const ITEM_CATS = [['all', '전체'], ['normal', '일반'], ['artifact', '유물'], ['radiant', '찬란한 아이템'], ['emblem', '상징']];

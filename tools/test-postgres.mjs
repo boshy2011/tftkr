@@ -113,8 +113,8 @@ await addDeck('TFT18_Rogue|TFT18_Zed', 5, ['TFT18_Zed', 'TFT18_Kayn']);
 await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) VALUES ('18.5c', 'MASTER', 'TFT18_Invoker|TFT18_Ahri', 'TFT18_Ahri', 'TFT18_Item_BrawlerEmblem', 8, 24)");
 const g = await read(await w.stats(new URL('https://x/api/stats?type=decks&tiers=DIAMOND,MASTER'), env));
 const merged = g.rows.find(r => r.id === d0.id);
-ok(g.rows.length === 2 && merged && merged.games === 30 && merged.ids.length === 2 && merged.lv8 === 12 + 4 + 10,
-  `비슷한 덱 묶기: ${JSON.stringify(g.rows.map(r => [r.id, r.games, r.ids]))}`);
+ok(g.rows.length === 2 && merged && merged.games === 30 && merged.ids.length === 2 && merged.lv8 === 12 + 4 + 10 && merged.five === 1 && g.rows[1].five === 0,
+  `비슷한 덱 묶기 (핵심 5코 수 포함): ${JSON.stringify(g.rows.map(r => [r.id, r.games, r.ids, r.five]))}`);
 const em0 = merged.emblems[0];
 ok(merged.emblems.length === 1 && em0.id === 'TFT18_Item_BrawlerEmblem' && em0.rate === 0.37 && em0.holder === 'TFT18_Ahri' && em0.holderRate === 0.73,
   `덱에서 자주 쓴 상징과 든 챔피언: ${JSON.stringify(merged.emblems)}`);
