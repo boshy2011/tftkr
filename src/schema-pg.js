@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS t_deck_traits (
 -- 전적검색에서 받은 게임 기록 (정리한 JSON). 같은 게임을 Riot에 다시 요청하지 않게 14일 보관
 CREATE TABLE IF NOT EXISTS match_cache (id TEXT PRIMARY KEY, body TEXT NOT NULL, created BIGINT NOT NULL);
 
--- 플레이어마다 게임 등수 (전적검색의 "이번 세트 전체 성적"). 수집한 게임과 전적검색으로 받은 게임의 참가자 8명 모두 기록
+-- (지금은 쓰지 않음) 플레이어마다 게임 등수. 전체 성적 화면을 잠깐 만들었다가 뺐음
 CREATE TABLE IF NOT EXISTS player_places (
   puuid TEXT NOT NULL, match_id TEXT NOT NULL, queue INTEGER NOT NULL, set_no INTEGER NOT NULL,
   placement INTEGER NOT NULL, played BIGINT NOT NULL,

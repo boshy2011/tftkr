@@ -254,25 +254,17 @@
       const q = QUEUE_TYPES[l.queue] || l.queue;
       if (l.tier) {
         const tierName = (TIERS_KO[l.tier] || l.tier) + (['MASTER', 'GRANDMASTER', 'CHALLENGER'].includes(l.tier) ? '' : ' ' + l.rank);
-        // Riot 리그 기록의 wins·losses는 TFT에서 순방(4등 안)·비순방 횟수. 랭크만 자세히, 더블 업은 티어·점수만
+        // Riot 리그 기록의 wins·losses는 TFT에서 순방(4등 안)·비순방 횟수 (비순방은 보여 주지 않음). 랭크만 자세히, 더블 업은 티어·점수만
         const games = (l.wins || 0) + (l.losses || 0), ranked = l.queue === 'RANKED_TFT';
         h += '<div class="rank-chip" style="--rc:' + (TIER_COLOR[l.tier] || 'var(--ink)') + '"><div class="q">' + esc(q) + '</div>' +
           '<div class="t">' + esc(tierName) + ' · ' + l.lp + 'LP</div>' +
-          (ranked ? '<div class="w" title="Riot 랭크 기록은 순방(1~4등)·비순방 횟수만 줘요. 1등 횟수는 아래 전체 성적에 있어요">' + games + '게임 · 순방 ' + (l.wins || 0) + '회 · 비순방 ' + (l.losses || 0) + '회' +
+          (ranked ? '<div class="w" title="Riot 랭크 기록은 순방(1~4등)·비순방 횟수만 줘요. 1등 횟수는 아래 최근 게임 정리에 있어요">' + games + '게임 · 순방 ' + (l.wins || 0) + '회' +
             (games ? ' · 순방률 ' + Math.round((l.wins || 0) / games * 100) + '%' : '') + '</div>' : '') + '</div>';
       } else if (l.ratedTier) {
         h += '<div class="rank-chip"><div class="q">' + esc(q) + '</div><div class="t">' + esc(l.ratedTier) + '</div><div class="w">' + (l.ratedRating || 0) + '점</div></div>';
       }
     });
     h += '</div>';
-
-    // 이번 세트 랭크 전체 성적: 사이트가 모은 게임(랭커 수집 + 전적검색)에서 이 플레이어의 등수별 횟수
-    const rec = d.record;
-    if (rec && rec.hist && rec.hist.some(n => n)) {
-      const total = rec.hist.reduce((a, b) => a + b, 0);
-      h += '<div class="panel summary"><div class="sum-head">이번 세트 랭크 전체 성적 <small>' + total + '게임 · 이 사이트가 모은 게임 기준</small></div>' +
-        placeStats(rec.hist) + '</div>';
-    }
 
     // 게임 종류 탭 (전체 / 랭크 / 더블 업 / 일반 / 초고속): 받은 게임 중 그 종류만 정리해서 보여 줌
     const shown = s.matches.filter(m => s.queue === 'all' || queueGroup(m.queue) === s.queue);
