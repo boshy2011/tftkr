@@ -178,6 +178,8 @@
     if (!recent.length) return;
     box.append('최근 검색');
     recent.forEach(r => {
+      const wrap = document.createElement('span');
+      wrap.className = 'chip';
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = r.id + (r.region !== 'kr' ? ' (' + r.region.toUpperCase() + ')' : '');
@@ -185,7 +187,16 @@
         const p = parseId(r.id, r.region);
         location.href = playerPath(r.region, p.name, p.tag);
       });
-      box.appendChild(b);
+      // 이 기록만 지우기
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'del'; x.textContent = '×';
+      x.title = '이 기록 지우기'; x.setAttribute('aria-label', r.id + ' 기록 지우기');
+      x.addEventListener('click', () => {
+        recent = recent.filter(o => !(o.id === r.id && o.region === r.region));
+        save('tft.recent', recent); renderRecent();
+      });
+      wrap.append(b, x);
+      box.appendChild(wrap);
     });
     const c = document.createElement('button');
     c.type = 'button'; c.className = 'clear'; c.textContent = '기록 지우기';
@@ -434,8 +445,9 @@
   // 덱 순위 목록의 챔피언 그림: 마우스를 올리면 설명 카드, 럭스는 형태(요정 등)를 글자로 표시.
   // 리롤덱이면 3성으로 완성하는 챔피언 위에 ★★★ (stars3: 서버가 준 3성 챔피언과 3성 비율)
   function deckUnits(sample, traits, style, stars3, emblems, slots) {
-    // 상징을 주로 한 챔피언이 드는 덱이면(그 상징의 40% 이상, 또는 always) 그 챔피언 그림 구석에 상징
-    const emOf = new Map((emblems || []).filter(e => e.always || e.holderRate >= 0.4).map(e => [e.holder, e]));
+    // 덱 판의 절반 이상에서 쓴 "핵심 상징"만, 주로 드는 챔피언(그 상징의 40% 이상, 또는 always) 그림 구석에 표시.
+    // 절반 아래로 쓴 상징은 없어도 가는 덱이라 그림에는 붙이지 않음 (이름 아래 "(선택)" 표시만)
+    const emOf = new Map((emblems || []).filter(e => e.always || (e.rate >= EMBLEM_CORE && e.holderRate >= 0.4)).map(e => [e.holder, e]));
     const star = /^r/.test(style || '') ? new Map((stars3 || []).map(s => [s.id, s.rate])) : new Map();
     // 덱 레벨만큼만 (8렙 덱 8명, 9렙 덱 9명). 3성 챔피언과 상징 든 챔피언은 밀리지 않게 먼저 자리를 잡음
     const max = slots || 10;
@@ -455,13 +467,17 @@
     }).join('') + '</div>';
   }
   // 덱 이름 아래: 이 덱에서 자주 쓴 상징 (상징 · 쓴 판 비율 · 주로 든 챔피언)
+  // 절반 이상 쓴 상징은 "핵심", 그 아래(25~50%)는 "선택": 없어도 가는 덱이라 흐리게 표시
+  const EMBLEM_CORE = 0.5;
   function emblemTags(emblems) {
     if (!emblems || !emblems.length) return '';
     return '<div class="em-tags">' + emblems.map(e => {
       const x = item(e.id), who = e.holderRate >= 0.4 ? champ(e.holder).name : '';
-      const label = emblemName(e.id) + ' 상징';
-      return '<span class="em-tag" title="이 덱 판의 ' + Math.round(e.rate * 100) + '%에서 ' + esc(label) + '을(를) 썼어요' + (who ? ' · 주로 ' + esc(who) : '') + '">' +
-        img(x.img, '', label) + '<span>' + esc(label) + ' ' + Math.round(e.rate * 100) + '%' + (who ? ' · ' + esc(who) : '') + '</span></span>';
+      const label = emblemName(e.id) + ' 상징', core = e.always || e.rate >= EMBLEM_CORE, p = Math.round(e.rate * 100);
+      const tip = core ? '이 덱 판의 ' + p + '%에서 ' + esc(label) + '을(를) 썼어요' + (who ? ' · 주로 ' + esc(who) : '')
+        : esc(label) + '은(는) 있으면 넣는 선택 상징이에요 (이 덱 판의 ' + p + '%) · 없어도 가는 덱';
+      return '<span class="em-tag' + (core ? '' : ' opt') + '" title="' + tip + '">' +
+        img(x.img, '', label) + '<span>' + esc(label) + ' ' + p + '%' + (core ? (who ? ' · ' + esc(who) : '') : ' · 선택') + '</span></span>';
     }).join('') + '</div>';
   }
   function matchCard(m, puuid, i, region) {
@@ -654,6 +670,24 @@
     }
   }
 
+  // 목록(/api/stats)과 상세(/api/deck)는 받은 시점이 달라서, 그 사이 새로 모인 게임만큼 판수가 어긋날 수 있음.
+  // 상세를 받으면 목록 줄의 숫자도 상세(더 최신) 값으로 맞춰 줌
+  function syncRowFromDetail(v, id, tr) {
+    const d = v.details[id];
+    if (!d || d.error || !d.games) return;
+    const src = (v.data.rows || []).find(r => r.id === id);
+    if (!src || src.games === d.games) return;
+    Object.assign(src, { games: d.games, place_sum: d.place_sum, top4: d.top4, wins: d.wins });
+    if (!tr || !tr.isConnected) return;
+    const cells = tr.querySelectorAll('.c-stat');
+    const set = (label, html) => { const c = [...cells].find(x => x.dataset.label === label); if (c) c.innerHTML = html; };
+    const pct = x => (x / d.games * 100).toFixed(1) + '%';
+    set('평균 등수', '<b>' + (d.place_sum / d.games).toFixed(2) + '</b>');
+    set('순방률', pct(d.top4));
+    set('1등률', pct(d.wins));
+    set('게임 수', d.games.toLocaleString() + ' <span class="chev">▴</span>');
+  }
+
   function rowsFor(k) {
     const v = view[k], d = v.data;
     if (k === 'decks') noteStyles(d.rows);
@@ -828,6 +862,7 @@
         v.details[id] = { error: true };
       }
       tr.classList.remove('loading');
+      syncRowFromDetail(v, id, tr);
       if (!v.open.has(id)) return;
       if (!tr.isConnected) {
         // 불러오는 동안 표가 다시 그려졌으면, 새로 그려진 상세 줄의 내용만 바꿈
