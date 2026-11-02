@@ -347,14 +347,41 @@
   // 덱 목록용: 켜진 시너지 아이콘 + 인원 수 (단계 높은 순으로 max개)
   // 시너지 정렬: 2명 이상 시너지가 먼저(단계 높은 순, 인원 많은 순), 챔피언 1명짜리 고유 시너지는 뒤로
   const sortTraits = traits => traits.slice().sort((a, b) => ((b.n > 1) - (a.n > 1)) || (b.style - a.style) || (b.n - a.n));
-  function traitChips(traits, max) {
-    // 목록에는 고유 시너지(1명)는 빼고 보여 줌
-    const list = sortTraits(traits || []).filter(t => t.n > 1);
+  // bumps: 상징 추천에서 고른 상징으로 1명씩 올라가는 시너지 ID 목록 (올라간 시너지는 강조, 원래 인원 → 새 인원)
+  function traitChips(traits, max, bumps) {
+    let list = sortTraits(traits || []).map(t => ({ ...t }));
+    (bumps || []).forEach(id => {
+      const t = list.find(x => x.id === id);
+      if (t) { t.from = t.n; t.n++; t.style = styleFor(id, t.n, t.style); }
+      else list.push({ id, n: 1, from: 0, style: styleFor(id, 1, 0) });
+    });
+    // 목록에는 고유 시너지(1명)는 빼고 보여 줌 (상징으로 생긴 1명은 보여 줌)
+    list = sortTraits(list).filter(t => t.n > 1 || t.from != null);
     if (!list.length) return '';
     // 아이콘 + 이름 + 인원 수를 단계 색 테두리의 알약 모양으로
-    return '<div class="tchips">' + list.slice(0, max).map(t =>
-      '<span class="tchip" style="--tb:' + (STYLE_BG[t.style] || 'var(--line)') + '">' + traitIcon(t) +
-      '<span>' + esc(trait(t.id).name) + '</span><b>' + t.n + '</b></span>').join('') + '</div>';
+    let h = list.slice(0, max).map(t =>
+      '<span class="tchip' + (t.from != null ? ' bumped' : '') + '" style="--tb:' + (STYLE_BG[t.style] || 'var(--line)') + '"' +
+      (t.from != null ? ' title="상징을 넣으면 ' + t.from + ' → ' + t.n + '"' : '') + '>' + traitIcon(t) +
+      '<span>' + esc(trait(t.id).name) + '</span><b>' + (t.from != null ? '<s>' + t.from + '</s>' : '') + t.n + '</b></span>').join('');
+    // 햇빛 3 + 달빛 3 이상이면 일월식
+    const n = id => (list.find(t => /_Solar$/.test(t.id) === (id === 'solar') && /_(Solar|Lunar)$/.test(t.id)) || {}).n || 0;
+    if (n('solar') >= 3 && n('lunar') >= 3) h += '<span class="tchip eclipse" title="햇빛 3 · 달빛 3 이상">일월식</span>';
+    return '<div class="tchips">' + h + '</div>';
+  }
+  // 시너지 인원 수에 맞는 단계 색: 다른 덱에서 같은 시너지·인원이 나온 기록에서 찾고, 없으면 원래 색
+  const styleSeen = new Map();
+  function noteStyles(rows) {
+    rows.forEach(r => { let ts = []; try { ts = JSON.parse(r.traits || '[]'); } catch (e) {} ts.forEach(t => styleSeen.set(t.id + '|' + t.n, t.style)); });
+  }
+  const styleFor = (id, n, fallback) => styleSeen.has(id + '|' + n) ? styleSeen.get(id + '|' + n) : fallback;
+  // 상징 아이템 → 그 시너지 ID (이름이 "X 상징"인 아이템은 이름이 X인 시너지)
+  function emblemTrait(itemId) {
+    const name = item(itemId).name.replace(/ ?상징$/, '');
+    const ids = Object.keys((dd.traits || {}).exact || {});
+    const hit = ids.find(id => trait(id).name === name);
+    if (hit) return hit;
+    const suffix = (/Emblem(.+)$/.exec(itemId) || [])[1];
+    return suffix ? ids.find(id => id.toLowerCase().endsWith(suffix.toLowerCase())) || null : null;
   }
   // 덱 상세용: 시너지 이름까지 보여 주는 목록
   function traitList(traits) {
@@ -599,6 +626,7 @@
 
   function rowsFor(k) {
     const v = view[k], d = v.data;
+    if (k === 'decks') noteStyles(d.rows);
     let rows = d.rows.map(r => {
       const o = { id: r.id, games: r.games, avg: r.place_sum / r.games, top4: r.top4 / r.games, win: r.wins / r.games };
       if (k === 'champs') {
@@ -1247,6 +1275,8 @@
         };
       }
       const ids = picked.length === 1 ? picked[0].decks.map(x => x.deck) : Object.keys(d.decks).filter(id => perOf(id).length);
+      noteStyles(Object.values(d.decks));
+      const bumps = picked.map(e => emblemTrait(e.id)).filter(Boolean);
       emView.pins = {};
       ids.forEach(id => {
         const pins = {};
@@ -1302,7 +1332,7 @@
               // 고른 상징마다 가장 많이 든 챔피언 그림에 상징을 붙여서, 누구에게 주는지 한눈에 보이게
               (r.sample.length ? '<div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3,
                 r.per.filter(p => p.x.holders && p.x.holders[0]).map(p => ({ id: p.e.id, holder: p.x.holders[0].unit, holderRate: p.x.holders[0].n / p.x.n, always: true })), r.slots) +
-                traitChips(r.traits, 8) + '</div>' : '') +
+                traitChips(r.traits, 8, bumps) + '</div>' : '') +
             '</div>' +
             '<div class="em-stats">' +
               '<div><small>상징 넣었을 때</small><b class="' + cls + '">' + r.avgWith.toFixed(2) + '등</b><small>' + r.n + '판' + '</small></div>' +
