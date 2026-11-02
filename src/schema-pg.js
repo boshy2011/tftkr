@@ -1,7 +1,7 @@
 // Supabase(Postgres) 표. 서버가 처음 연결할 때 없으면 만듦
 // 시각(ms)은 32비트를 넘으므로 BIGINT
 // 표 구조를 바꾸면 이 번호를 올림 → 다음 수집 때 한 번만 아래 SQL을 실행
-export const SCHEMA_VERSION = '3';
+export const SCHEMA_VERSION = '4';
 
 export const PG_SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
@@ -72,6 +72,19 @@ CREATE TABLE IF NOT EXISTS t_unit_items (
   patch TEXT NOT NULL, tier TEXT NOT NULL, unit TEXT NOT NULL, item TEXT NOT NULL,
   n INTEGER NOT NULL, place_sum INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (patch, tier, unit, item)
+);
+
+-- 한 보드에 상징이 2개 이상 있었을 때: 그 조합(상징 ID를 정렬해 | 로 이음)별 판 수·등수 합,
+-- 그리고 그때 상징마다 누가 들었는지. 상징 추천에서 여러 개를 고르면 "모두 함께 넣은 판"만 세는 데 씀
+CREATE TABLE IF NOT EXISTS t_deck_emblem_sets (
+  patch TEXT NOT NULL, tier TEXT NOT NULL, deck TEXT NOT NULL, combo TEXT NOT NULL,
+  n INTEGER NOT NULL, place_sum INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (patch, tier, deck, combo)
+);
+CREATE TABLE IF NOT EXISTS t_deck_emblem_set_units (
+  patch TEXT NOT NULL, tier TEXT NOT NULL, deck TEXT NOT NULL, combo TEXT NOT NULL, item TEXT NOT NULL, unit TEXT NOT NULL,
+  n INTEGER NOT NULL, place_sum INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (patch, tier, deck, combo, item, unit)
 );
 
 -- 전적검색에서 받은 게임 기록 (정리한 JSON). 같은 게임을 Riot에 다시 요청하지 않게 14일 보관

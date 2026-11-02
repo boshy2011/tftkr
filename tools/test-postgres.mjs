@@ -121,6 +121,23 @@ ok(merged.emblems.length === 1 && em0.id === 'TFT18_Item_BrawlerEmblem' && em0.r
 const gd = await read(await w.deck(new URL(`https://x/api/deck?patch=18.5c&tiers=DIAMOND,MASTER&id=${encodeURIComponent(d0.id)}`), env));
 ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.games === 30 && gd.units.find(u => u.id === 'TFT18_Sett').games === 30, `묶은 덱 상세는 합쳐서, 3성 챔피언: games=${gd.games} ${JSON.stringify(merged.stars3)}`);
 
+// 상징 2개 이상 든 보드: 조합별 판 수·누가 들었는지가 기록되고, 상징 추천 API가 묶은 덱 기준으로 돌려줌
+{
+  const agg = new Map();
+  const m2 = match(5);
+  m2.info.participants.forEach(p => { p.units[0].itemNames = ['TFT18_Item_BrawlerEmblem', 'TFT_Item_InfinityEdge']; p.units[1].itemNames = ['TFT18_Item_InvokerEmblem']; });
+  w.addMatch(agg, m2, patchState);
+  const a = agg.get('18.5c');
+  const set = [...a.emblemSets.values()][0], units = [...a.emblemSetUnits.values()];
+  ok(a.emblemSets.size === 1 && set.combo === 'TFT18_Item_BrawlerEmblem|TFT18_Item_InvokerEmblem' && set.n === 8 && set.place_sum === 36 &&
+    units.length === 2 && units.every(u => u.n === 8), `상징 조합 집계: ${JSON.stringify(set)} 든 챔피언 ${units.map(u => u.item.replace(/.*Item_/, '') + '→' + u.unit).join(', ')}`);
+  await pgl.query("INSERT INTO t_deck_emblem_sets (patch, tier, deck, combo, n, place_sum) VALUES ('18.5c', 'DIAMOND', $1, 'TFT18_Item_BrawlerEmblem|TFT18_Item_InvokerEmblem', 4, 10)", [d0.id]);
+  await pgl.query("INSERT INTO t_deck_emblem_set_units (patch, tier, deck, combo, item, unit, n, place_sum) VALUES ('18.5c', 'DIAMOND', $1, 'TFT18_Item_BrawlerEmblem|TFT18_Item_InvokerEmblem', 'TFT18_Item_InvokerEmblem', 'TFT18_Ahri', 4, 10)", [d0.id]);
+  const em2 = await read(await w.emblems(new URL('https://x/api/emblems?tiers=DIAMOND&x=combo'), env));
+  ok(em2.combos.length === 1 && em2.combos[0].deck === d0.id && em2.combos[0].n === 4 && em2.comboHolders.length === 1 && em2.comboHolders[0].unit === 'TFT18_Ahri',
+    `상징 조합 API: ${JSON.stringify(em2.combos)} ${JSON.stringify(em2.comboHolders.map(h => [h.item, h.unit, h.n]))}`);
+}
+
 // 값을 SQL에 적어 넣을 때 따옴표·역슬래시·SQL 같은 글자가 그대로 값으로만 들어가는지
 const tricky = "it's \\ '); DROP TABLE meta; --";
 const back = await db.prepare('SELECT CAST(? AS TEXT) AS v, CAST(? AS INTEGER) AS n').bind(tricky, 42).first();

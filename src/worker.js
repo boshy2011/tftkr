@@ -519,10 +519,34 @@ async function emblems(url, env) {
   // 상징마다 많이 든 덱 40개까지 (여러 상징을 같이 고르면 겹치는 덱을 찾으므로 넉넉히)
   const list = [...byItem.values()].sort((a, b) => b.uses - a.uses);
   list.forEach(e => { e.decks = e.decks.sort((a, b) => b.n - a.n).slice(0, 40); });
-  const used = new Set(list.flatMap(e => e.decks.map(d => d.deck)));
+  // 상징을 2개 이상 고를 때 쓸, 한 보드에 함께 든 상징 조합별 기록 (묶은 덱 기준으로 합침)
+  const combos = new Map(), comboHolders = new Map();
+  (await env.DB
+    .prepare(`SELECT deck, combo, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_emblem_sets
+      WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY deck, combo`)
+    .bind(patch, ...tiers).all()).results.forEach(r => {
+      const deckId = groups.of[r.deck];
+      if (!deckId) return;
+      const k = deckId + '\n' + r.combo;
+      const c = combos.get(k) || { deck: deckId, combo: r.combo, n: 0, place_sum: 0 };
+      c.n += r.n; c.place_sum += r.place_sum;
+      combos.set(k, c);
+    });
+  (await env.DB
+    .prepare(`SELECT deck, combo, item, unit, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_emblem_set_units
+      WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY deck, combo, item, unit`)
+    .bind(patch, ...tiers).all()).results.forEach(r => {
+      const deckId = groups.of[r.deck];
+      if (!deckId) return;
+      const k = [deckId, r.combo, r.item, r.unit].join('\n');
+      const h = comboHolders.get(k) || { deck: deckId, combo: r.combo, item: r.item, unit: r.unit, n: 0, place_sum: 0 };
+      h.n += r.n; h.place_sum += r.place_sum;
+      comboHolders.set(k, h);
+    });
+  const used = new Set([...list.flatMap(e => e.decks.map(d => d.deck)), ...[...combos.values()].map(c => c.deck)]);
   const decks = {};
   groups.rows.forEach(r => { if (used.has(r.id)) decks[r.id] = r; });
-  return json({ patch, emblems: list, decks }, 200, 120);
+  return json({ patch, emblems: list, decks, combos: [...combos.values()], comboHolders: [...comboHolders.values()] }, 200, 120);
 }
 
 async function status(env) {
@@ -679,7 +703,7 @@ async function cleanup(env, now) {
     const patches = (await env.DB.prepare('SELECT DISTINCT patch FROM t_patches UNION SELECT DISTINCT patch FROM deck_examples').all()).results
       .map(r => r.patch).filter(p => /^\d+\./.test(p) && setOf(p) < set);
     if (patches.length) {
-      for (const t of ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 'deck_examples']) {
+      for (const t of ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 'deck_examples']) {
         stmts.push(env.DB.prepare(`DELETE FROM ${t} WHERE patch IN (${inList(patches)})`).bind(...patches));
       }
     }
@@ -719,7 +743,7 @@ const DECK_RULE = 2;
 async function resetDecksIfRuleChanged(env) {
   if (Number(await getMeta(env, 'deck_rule')) === DECK_RULE) return false;
   await env.DB.batch([
-    ...['t_decks', 't_deck_units', 't_deck_unit_items', 'deck_examples'].map(t => env.DB.prepare(`DELETE FROM ${t}`)),
+    ...['t_decks', 't_deck_units', 't_deck_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 'deck_examples'].map(t => env.DB.prepare(`DELETE FROM ${t}`)),
     setMeta(env, 'deck_rule', DECK_RULE),
   ]);
   // 첫 화면용으로 미리 만들어 둔 순위도 지움 (예전 덱 이름이 남지 않게)
@@ -730,7 +754,7 @@ async function resetDecksIfRuleChanged(env) {
 // 모으는 티어가 바뀌었으면(다이아몬드 이상만) 뺀 티어의 통계·플레이어 명단을 한 번 지움
 async function dropTiersIfRuleChanged(env) {
   if (Number(await getMeta(env, 'tiers_rule')) === TIERS_RULE) return false;
-  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 'players'];
+  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 'players'];
   await env.DB.batch([
     ...tables.map(t => env.DB.prepare(`DELETE FROM ${t} WHERE tier IN (${inList(DROPPED_TIERS)})`).bind(...DROPPED_TIERS)),
     setMeta(env, 'tiers_rule', TIERS_RULE),
@@ -743,7 +767,7 @@ const PATCHES_RULE = 1;
 async function dropOldPatchesIfRuleChanged(env) {
   if (Number(await getMeta(env, 'patches_rule')) === PATCHES_RULE) return false;
   const keep = PATCHES[PATCHES.length - 1].patch;
-  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 'deck_examples'];
+  const tables = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_deck_emblem_sets', 't_deck_emblem_set_units', 'deck_examples'];
   await env.DB.batch([
     ...tables.map(t => env.DB.prepare(`DELETE FROM ${t} WHERE patch <> ?`).bind(keep)),
     setMeta(env, 'patches_rule', PATCHES_RULE),
@@ -853,7 +877,7 @@ function addMatch(agg, m, patchState) {
   }
   const patch = patchForTime(i.game_datetime, patchState);
   if (!patch) return;
-  if (!agg.has(patch)) agg.set(patch, { matches: 0, units: new Map(), items: new Map(), decks: new Map(), augments: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), examples: [] });
+  if (!agg.has(patch)) agg.set(patch, { matches: 0, units: new Map(), items: new Map(), decks: new Map(), augments: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), examples: [] });
   const a = agg.get(patch);
   a.matches++;
   // 게임 데이터에 어떤 항목이 오는지 상태 확인용으로 기록 (증강 포함 여부 등)
@@ -914,6 +938,27 @@ function addMatch(agg, m, patchState) {
         if (!di) a.deckItems.set(ik, di = { deck: d.id, unit: u.character_id, item, n: 0, place_sum: 0 });
         di.n++;
         di.place_sum += place;
+      }
+    }
+    // 상징이 2개 이상 든 보드: 상징 조합별 판 수·등수와, 그때 상징마다 누가 들었는지
+    const held = [];
+    for (const u of units) for (const item of u.itemNames || []) if (/Emblem/i.test(item)) held.push({ item, unit: u.character_id });
+    const combo = [...new Set(held.map(h => h.item))].sort().join('|');
+    if (held.length >= 2 && combo.includes('|')) {
+      const ck = d.id + '\n' + combo;
+      let es = a.emblemSets.get(ck);
+      if (!es) a.emblemSets.set(ck, es = { deck: d.id, combo, n: 0, place_sum: 0 });
+      es.n++;
+      es.place_sum += place;
+      const seen = new Set();
+      for (const h of held) {
+        const hk = ck + '\n' + h.item + '\n' + h.unit;
+        if (seen.has(hk)) continue; // 같은 챔피언이 같은 상징을 2개 들어도 한 번만
+        seen.add(hk);
+        let eu = a.emblemSetUnits.get(hk);
+        if (!eu) a.emblemSetUnits.set(hk, eu = { deck: d.id, combo, item: h.item, unit: h.unit, n: 0, place_sum: 0 });
+        eu.n++;
+        eu.place_sum += place;
       }
     }
     // 1~2등 보드는 덱 상세의 예시로 저장
@@ -1011,6 +1056,12 @@ async function save(env, agg, done, now, patchState, tier) {
     stmts.push(...bulkInsert(db, 'INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum)', 7,
       [...a.deckItems.values()].map(i => [patch, tier, i.deck, i.unit, i.item, i.n, i.place_sum]),
       'ON CONFLICT(patch, tier, deck, unit, item) DO UPDATE SET n = t_deck_unit_items.n + excluded.n, place_sum = t_deck_unit_items.place_sum + excluded.place_sum'));
+    stmts.push(...bulkInsert(db, 'INSERT INTO t_deck_emblem_sets (patch, tier, deck, combo, n, place_sum)', 6,
+      [...a.emblemSets.values()].map(e => [patch, tier, e.deck, e.combo, e.n, e.place_sum]),
+      'ON CONFLICT(patch, tier, deck, combo) DO UPDATE SET n = t_deck_emblem_sets.n + excluded.n, place_sum = t_deck_emblem_sets.place_sum + excluded.place_sum'));
+    stmts.push(...bulkInsert(db, 'INSERT INTO t_deck_emblem_set_units (patch, tier, deck, combo, item, unit, n, place_sum)', 8,
+      [...a.emblemSetUnits.values()].map(e => [patch, tier, e.deck, e.combo, e.item, e.unit, e.n, e.place_sum]),
+      'ON CONFLICT(patch, tier, deck, combo, item, unit) DO UPDATE SET n = t_deck_emblem_set_units.n + excluded.n, place_sum = t_deck_emblem_set_units.place_sum + excluded.place_sum'));
     stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum)', 6,
       [...a.unitItems.values()].map(i => [patch, tier, i.unit, i.item, i.n, i.place_sum]),
       'ON CONFLICT(patch, tier, unit, item) DO UPDATE SET n = t_unit_items.n + excluded.n, place_sum = t_unit_items.place_sum + excluded.place_sum'));
