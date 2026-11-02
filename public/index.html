@@ -199,6 +199,8 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .match { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--pc); border-radius: 10px; padding: 12px; align-items: center; }
 .m-place { display: flex; flex-direction: column; gap: 1px; font-size: 12px; color: var(--muted); }
 .m-place b { font-family: var(--mono); font-size: 26px; line-height: 1.1; color: var(--pc); }
+.m-when { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; text-decoration: underline dotted; text-underline-offset: 2px; }
+.m-when.exact { color: var(--ink); }
 .m-traits { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .trait { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; background: var(--tb); }
 .trait img { width: 19px; height: 19px; filter: brightness(0); }
@@ -488,6 +490,33 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .em-aug { margin-top: 14px; align-items: center; }
 .em-aug .em-kind { --sc: var(--t3); }
 .em-aug-note { font-size: 12px; color: var(--muted); }
+/* 유물 추천 */
+.ar-top { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px; }
+.ar-top .em-kinds { margin: 0; }
+.ar-top .em-kind { --sc: var(--accent); }
+.ar-search { font: inherit; font-size: 14px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); min-width: 0; width: 200px; }
+.ar-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.ar-champ { width: 30px; height: 30px; border-radius: 999px; border: 2px solid var(--cc); object-fit: cover; flex: none; }
+.ar-champ.big { width: 48px; height: 48px; }
+.ar-list { display: flex; flex-direction: column; }
+.ar-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.ar-row .em-rank { font-family: var(--mono); color: var(--muted); font-size: 13px; }
+.ar-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ar-main b { font-size: 14px; }
+.ar-main .em-ico { width: 34px; height: 34px; border-radius: 8px; }
+.ar-main small { display: block; font-size: 12px; color: var(--muted); font-weight: 400; }
+.ar-stats { display: flex; gap: 14px; text-align: right; }
+.ar-stats > div { display: flex; flex-direction: column; gap: 1px; }
+.ar-stats small { font-size: 11px; color: var(--muted); }
+.ar-stats b { font-family: var(--mono); font-size: 15px; }
+.ar-stats .diff { font-size: 11px; font-family: var(--mono); }
+.ar-note { margin-top: 10px; }
+@media (max-width: 640px) {
+  .ar-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .ar-search { width: 100%; }
+  .ar-row { grid-template-columns: 22px minmax(0, 1fr); }
+  .ar-stats { grid-column: 2; justify-content: flex-start; text-align: left; gap: 16px; }
+}
 .em-clear { align-self: flex-start; font: inherit; font-size: 13px; background: none; border: 0; color: var(--cool); cursor: pointer; padding: 2px 0; }
 .em-decks { display: flex; flex-direction: column; }
 .em-deck { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
@@ -624,6 +653,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
     <nav class="menu" aria-label="메뉴">
       <a href="/" data-page="home">전적검색</a>
       <a href="/emblems" data-page="emblems">상징 추천</a>
+      <a href="/artifacts" data-page="artifacts">유물 추천</a>
       <a href="/decks" data-page="decks">덱 순위</a>
       <a href="/champs" data-page="champs">챔피언 순위</a>
       <a href="/items" data-page="items">아이템 순위</a>
@@ -676,6 +706,10 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
       <div class="page-head"><h1>상징 추천</h1><p>상징을 고르면, 랭커들이 그 상징을 실제로 넣어서 쓴 덱을 성적 순으로 보여 줘요.</p></div>
       <div class="stats-view" id="sv-emblems"></div>
     </section>
+    <section id="page-artifacts" hidden>
+      <div class="page-head"><h1>유물 추천</h1><p>챔피언을 고르면 랭커들이 그 챔피언에게 실제로 준 유물을 성적 순으로, 유물을 고르면 그 유물이 잘 맞는 챔피언을 보여 줘요.</p></div>
+      <div class="stats-view" id="sv-artifacts"></div>
+    </section>
     <section id="page-augs" hidden>
       <div class="page-head"><h1>증강</h1><p>이번 세트 증강을 실버 → 골드 → 프리즘 순서로 모았어요.</p></div>
       <div class="stats-view" id="sv-augs"></div>
@@ -698,14 +732,14 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261102-97"></script>
+<script src="/app.js?v=20261102-99"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
 
   /* ---------- 페이지 이동 ---------- */
   // 주소 경로로 페이지를 정함 (/decks, /emblems, /player/kr/…). 메뉴를 누르면 그 주소로 새로 불러옴
-  const pages = ['home', 'player', 'decks', 'champs', 'items', 'emblems', 'augs'];
+  const pages = ['home', 'player', 'decks', 'champs', 'items', 'emblems', 'artifacts', 'augs'];
   function route() {
     // 예전 #decks 식 주소로 들어오면 새 주소로 보냄
     if (location.hash.length > 1) { location.replace('/' + location.hash.slice(1)); return; }

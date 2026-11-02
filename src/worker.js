@@ -28,7 +28,7 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
     if (url.pathname === '/api/player') return handle(() => player(url, env)); // 전적검색은 DB를 쓰지 않음
     // 통계·덱 상세는 같은 주소면 잠시 서버 메모리에 둔 답을 바로 돌려줌 (DB 연결에 1초 넘게 걸려서)
-    const cacheable = url.pathname === '/api/stats' || url.pathname === '/api/deck' || url.pathname === '/api/emblems';
+    const cacheable = url.pathname === '/api/stats' || url.pathname === '/api/deck' || url.pathname === '/api/emblems' || url.pathname === '/api/artifacts';
     const hit = cacheable && memGet(url.pathname + url.search);
     if (hit) return jsonText(hit, 120);
     // 첫 화면 순위는 수집이 10분마다 KV에 만들어 둔 것을 바로 돌려줌
@@ -47,6 +47,7 @@ export default {
       if (url.pathname === '/api/stats') res = await handle(() => stats(url, db.env));
       else if (url.pathname === '/api/deck') res = await handle(() => deck(url, db.env));
       else if (url.pathname === '/api/emblems') res = await handle(() => emblems(url, db.env));
+      else if (url.pathname === '/api/artifacts') res = await handle(() => artifacts(url, db.env));
       else if (url.pathname === '/api/status') return await handle(() => status({ ...db.env, PROBE: url.searchParams.get('probe') === '1' }));
       else return json({ error: 'not_found' }, 404);
       if (res.status === 200) memPut(url.pathname + url.search, await res.clone().text());
@@ -587,6 +588,33 @@ async function emblems(url, env) {
   const decks = {};
   groups.rows.forEach(r => { if (used.has(r.id)) decks[r.id] = r; });
   return json({ patch, emblems: list, decks, combos: [...combos.values()], comboHolders: [...comboHolders.values()] }, 200, 120);
+}
+
+/* ---------- 유물 추천 ---------- */
+
+// 챔피언마다: 아이템 기록을 모은 뒤 나온 판 수·그때 등수 합(아이템 '' 줄)과, 든 유물별 판 수·등수 합.
+// 화면에서 "챔피언 → 어울리는 유물", "유물 → 어울리는 챔피언" 양쪽으로 뒤집어 봄
+async function artifacts(url, env) {
+  const tiers = tiersFrom(url);
+  let patch = url.searchParams.get('patch');
+  if (!patch) {
+    const ps = (await env.DB.prepare(`SELECT DISTINCT patch FROM t_patches WHERE tier IN (${inList(tiers)})`).bind(...tiers).all()).results.sort(cmpPatch);
+    patch = ps[0] && ps[0].patch;
+  }
+  if (!patch) return json({ patch: null, units: {} });
+  const rows = (await env.DB
+    .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_items
+      WHERE patch = ? AND tier IN (${inList(tiers)}) AND (item = '' OR item LIKE '%Artifact%' OR item LIKE '%Ornn%') GROUP BY unit, item`)
+    .bind(patch, ...tiers).all()).results;
+  const units = {};
+  for (const r of rows) {
+    const u = units[r.unit] || (units[r.unit] = { games: 0, place_sum: 0, items: [] });
+    if (r.item === '') { u.games = r.n; u.place_sum = r.place_sum; }
+    else u.items.push({ id: r.item, n: r.n, place_sum: r.place_sum });
+  }
+  // 아이템 기록이 없는 챔피언(판 수 0)은 뺌
+  for (const id of Object.keys(units)) if (!units[id].games) delete units[id];
+  return json({ patch, units }, 200, 120);
 }
 
 async function status(env) {

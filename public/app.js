@@ -142,6 +142,21 @@
     return Math.round(h / 24) + '일 전';
   }
   const mmss = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  // 정확한 시각: "11월 2일 (월) 오후 3:24" (올해가 아니면 연도도)
+  function whenExact(t) {
+    const d = new Date(t), now = new Date();
+    const o = { month: 'long', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit' };
+    if (d.getFullYear() !== now.getFullYear()) o.year = 'numeric';
+    return d.toLocaleString('ko-KR', o);
+  }
+  // 게임 카드의 "N시간 전"을 누르면 정확한 시각 ↔ 다시 누르면 상대 시간
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('.m-when');
+    if (!b) return;
+    const t = Number(b.dataset.when);
+    const exact = b.classList.toggle('exact');
+    b.textContent = exact ? whenExact(t) : ago(t);
+  });
 
   /* ---------- 전적검색 ---------- */
   let recent = load('tft.recent', []);
@@ -495,7 +510,7 @@
         miniUnits(p.units.slice().sort((a, b) => b.rarity - a.rarity)) + '</div>';
     });
     return '<article class="match" style="--pc:' + placeColor(me.placement) + '">' +
-      '<div class="m-place"><b>#' + me.placement + '</b><span>' + esc(QUEUES[m.queue] || '기타') + '</span><span>' + ago(m.datetime) + '</span><span>' + mmss(m.length) + '</span></div>' +
+      '<div class="m-place"><b>#' + me.placement + '</b><span>' + esc(QUEUES[m.queue] || '기타') + '</span><button type="button" class="m-when" data-when="' + m.datetime + '" title="' + esc(whenExact(m.datetime)) + ' · 누르면 정확한 시각">' + ago(m.datetime) + '</button><span>' + mmss(m.length) + '</span></div>' +
       '<div>' + traitChips(traits, 8) + '<div class="m-units">' + units.map(u => unitCard(u, me.traits)).join('') + '</div></div>' +
       '<div class="m-side">' +
       ((me.augments || []).length ? '<div class="m-augs">' + me.augments.map(id => { const x = augment(id); return img(x.img, '', x.name); }).join('') + '</div>' : '') +
@@ -1528,6 +1543,127 @@
     fitOnScreen(el, finalHeight);
   }
 
+  /* ---------- 유물 추천 ---------- */
+  // mode: 'champ' 챔피언을 골라 어울리는 유물 보기 / 'item' 유물을 골라 어울리는 챔피언 보기
+  // pick: 고른 챔피언 또는 유물 ID. q: 목록 검색어
+  const arView = { data: null, tiers: '', mode: 'champ', pick: null, q: '', loading: false };
+  const ART_MIN = 20; // 그 챔피언이 그 유물을 든 판이 이보다 적으면 숫자가 흔들려서 뺌
+  const isArtifact = id => /Artifact|Ornn/i.test(id);
+
+  async function showArtifacts() {
+    const box = $('sv-artifacts');
+    const asked = tiersKey();
+    if (arView.data && arView.tiers === asked) { renderArtifacts(); return; }
+    if (arView.loading) return;
+    arView.loading = true;
+    box.innerHTML = '<div class="state"><span>유물 기록을 불러오는 중…</span></div>';
+    try {
+      const [data] = await Promise.all([api('/api/artifacts?tiers=' + asked), loadDD(), loadChampInfo()]);
+      arView.data = data;
+      arView.tiers = asked;
+      renderArtifacts();
+    } catch (e) {
+      box.innerHTML = errorBox(e.code);
+    } finally {
+      arView.loading = false;
+    }
+  }
+
+  function renderArtifacts() {
+    const box = $('sv-artifacts'), d = arView.data;
+    const units = d.units || {};
+    const unitIds = Object.keys(units);
+    if (!unitIds.length) { box.innerHTML = '<div class="state"><b>아직 유물 기록이 없어요</b><span>게임이 더 모이면 보여 드릴게요.</span></div>'; return; }
+    // 유물마다: 전체 든 판 수와, 챔피언별 기록
+    const arts = new Map();
+    unitIds.forEach(uid => units[uid].items.forEach(it => {
+      if (!isArtifact(it.id)) return;
+      const a = arts.get(it.id) || { id: it.id, uses: 0, by: [] };
+      a.uses += it.n;
+      a.by.push({ unit: uid, n: it.n, place_sum: it.place_sum, games: units[uid].games, base: units[uid].place_sum / units[uid].games });
+      arts.set(it.id, a);
+    }));
+    const avgOf = x => x.place_sum / x.n;
+    const cls = v => v <= 4 ? 'good' : v >= 4.7 ? 'bad' : '';
+    const diff = (v, base) => { const dlt = v - base; return '<span class="diff ' + (dlt <= -0.15 ? 'good' : dlt >= 0.15 ? 'bad' : '') + '">' + (dlt > 0 ? '+' : '') + dlt.toFixed(2) + '</span>'; };
+    const q = arView.q.trim().toLowerCase();
+    const champMode = arView.mode === 'champ';
+
+    // 위 칸: 보기 방식 + 검색 + 고를 목록
+    let h = '<div class="panel"><div class="ar-top"><div class="em-kinds" role="group" aria-label="보기 방식">' +
+      [['champ', '챔피언으로 보기'], ['item', '유물로 보기']].map(([m, label]) =>
+        '<button type="button" class="em-kind" data-mode="' + m + '" aria-pressed="' + (arView.mode === m) + '">' + label + '</button>').join('') + '</div>' +
+      '<input class="ar-search" type="search" placeholder="' + (champMode ? '챔피언 이름 검색' : '유물 이름 검색') + '" value="' + esc(arView.q) + '" aria-label="검색">' +
+      '<span class="sv-info" style="margin:0">패치 ' + esc(d.patch) + ' · ' + tierLabel() + ' 기준</span></div>';
+    if (champMode) {
+      // 유물을 20판 이상 든 기록이 하나라도 있는 챔피언만, 코스트 → 이름 순
+      const list = unitIds.filter(uid => units[uid].items.some(it => isArtifact(it.id) && it.n >= ART_MIN))
+        .map(uid => ({ id: uid, info: champ(uid), cost: costOf(uid), games: units[uid].games }))
+        .filter(c => !q || c.info.name.toLowerCase().includes(q))
+        .sort((a, b) => a.cost - b.cost || a.info.name.localeCompare(b.info.name, 'ko'));
+      h += '<div class="em-grid ar-grid">' + list.map(c =>
+        '<button type="button" class="em-btn" data-pick="' + esc(c.id) + '" aria-pressed="' + (arView.pick === c.id) + '">' +
+          img(c.info.img, 'ar-champ', c.info.name, '--cc:' + COST_VAR(c.cost)) + '<span>' + esc(c.info.name) + '</span><small>' + c.cost + '코</small></button>').join('') + '</div>';
+      if (!list.length) h += '<div class="hint">맞는 챔피언이 없어요.</div>';
+    } else {
+      const list = [...arts.values()].map(a => ({ ...a, info: item(a.id) }))
+        .filter(a => !q || a.info.name.toLowerCase().includes(q))
+        .sort((a, b) => b.uses - a.uses);
+      h += '<div class="em-grid ar-grid">' + list.map(a =>
+        '<button type="button" class="em-btn" data-pick="' + esc(a.id) + '" aria-pressed="' + (arView.pick === a.id) + '">' +
+          img(a.info.img, 'em-ico', a.info.name) + '<span>' + esc(a.info.name) + '</span><small>' + a.uses.toLocaleString() + '회</small></button>').join('') + '</div>';
+      if (!list.length) h += '<div class="hint">맞는 유물이 없어요.</div>';
+    }
+    h += '</div>';
+
+    // 아래 칸: 고른 것의 결과
+    const pick = arView.pick;
+    if (champMode && pick && units[pick]) {
+      const u = units[pick], info = champ(pick), base = u.place_sum / u.games;
+      // 평균 등수가 좋은 순 (같으면 많이 든 순)
+      const rows = u.items.filter(it => isArtifact(it.id)).map(it => ({ ...it, avg: avgOf(it), rate: it.n / u.games }));
+      const good = rows.filter(r => r.n >= ART_MIN).sort((a, b) => a.avg - b.avg || b.n - a.n);
+      h += '<div class="panel" style="margin-top:14px"><div class="em-head">' + img(info.img, 'ar-champ big', info.name, '--cc:' + COST_VAR(costOf(pick))) +
+        '<div><h2>' + esc(info.name) + '에게 어울리는 유물</h2><div class="hint">' + esc(info.name) + '이(가) 최종 보드에 있던 ' + u.games.toLocaleString() + '판 · 평균 ' + base.toFixed(2) + '등. 유물을 들었을 때 평균 등수가 좋은 순이에요 (' + ART_MIN + '판 이상만).</div></div></div>' +
+        (good.length ? '<div class="ar-list">' + good.map((r, i) => {
+          const it = item(r.id);
+          return '<div class="ar-row"><div class="em-rank">' + (i + 1) + '</div>' +
+            '<div class="ar-main">' + img(it.img, 'em-ico', it.name) + '<div><b>' + esc(it.name) + '</b><small>' + esc((it.desc || '').replace(/<[^>]+>/g, '').slice(0, 80)) + '</small></div></div>' +
+            '<div class="ar-stats"><div><small>이 유물 들었을 때 평균</small><b class="' + cls(r.avg) + '">' + r.avg.toFixed(2) + '등</b>' + diff(r.avg, base) + '</div>' +
+              '<div><small>든 비율</small><b>' + (r.rate * 100).toFixed(1) + '%</b><small>' + r.n.toLocaleString() + '판</small></div></div></div>';
+        }).join('') + '</div>' : '<div class="hint ar-note">이 챔피언이 유물을 ' + ART_MIN + '판 이상 든 기록이 아직 없어요.</div>') +
+        '<div class="hint ar-note">+/− 숫자는 이 챔피언의 평균 등수와 비교한 차이예요. 음수면 유물을 들었을 때 더 좋았다는 뜻이에요.</div></div>';
+    } else if (!champMode && pick && arts.has(pick)) {
+      const a = arts.get(pick), info = item(a.id);
+      // 평균 등수가 좋은 순 (같으면 많이 든 순)
+      const good = a.by.filter(b => b.n >= ART_MIN).map(b => ({ ...b, avg: avgOf(b), rate: b.n / b.games })).sort((x, y) => x.avg - y.avg || y.n - x.n);
+      h += '<div class="panel" style="margin-top:14px"><div class="em-head">' + img(info.img, 'em-ico big', info.name) +
+        '<div><h2>' + esc(info.name) + '이(가) 어울리는 챔피언</h2><div class="hint">' + esc((info.desc || '').replace(/<[^>]+>/g, '').slice(0, 120)) + (info.desc ? ' · ' : '') + '랭커들이 ' + a.uses.toLocaleString() + '번 썼어요. 이 유물을 들었을 때 평균 등수가 좋은 챔피언 순이에요 (' + ART_MIN + '판 이상만).</div></div></div>' +
+        (good.length ? '<div class="ar-list">' + good.slice(0, 30).map((b, i) => {
+          const c = champ(b.unit);
+          return '<div class="ar-row"><div class="em-rank">' + (i + 1) + '</div>' +
+            '<div class="ar-main" data-unit="' + esc(b.unit) + '">' + img(c.img, 'ar-champ', c.name, '--cc:' + COST_VAR(costOf(b.unit))) + '<div><b>' + esc(c.name) + '</b><small>' + costOf(b.unit) + '코스트 · 평소 평균 ' + b.base.toFixed(2) + '등</small></div></div>' +
+            '<div class="ar-stats"><div><small>이 유물 들었을 때 평균</small><b class="' + cls(b.avg) + '">' + b.avg.toFixed(2) + '등</b>' + diff(b.avg, b.base) + '</div>' +
+              '<div><small>든 비율</small><b>' + (b.rate * 100).toFixed(1) + '%</b><small>' + b.n.toLocaleString() + '판</small></div></div></div>';
+        }).join('') + '</div>' : '<div class="hint ar-note">이 유물을 ' + ART_MIN + '판 이상 든 챔피언이 아직 없어요.</div>') +
+        '<div class="hint ar-note">+/− 숫자는 그 챔피언의 평소 평균 등수와 비교한 차이예요. 음수면 이 유물을 들었을 때 더 좋았다는 뜻이에요.</div></div>';
+    } else {
+      h += '<div class="state" style="margin-top:14px"><span>위에서 ' + (champMode ? '챔피언' : '유물') + '을 골라 주세요.</span></div>';
+    }
+    box.innerHTML = h;
+
+    const rerender = () => { const y = window.scrollY; renderArtifacts(); window.scrollTo(0, y); };
+    box.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => { arView.mode = b.dataset.mode; arView.pick = null; arView.q = ''; rerender(); }));
+    box.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => { arView.pick = arView.pick === b.dataset.pick ? null : b.dataset.pick; rerender(); }));
+    const s = box.querySelector('.ar-search');
+    s.addEventListener('input', () => {
+      arView.q = s.value;
+      // 검색어를 칠 때마다 전체를 다시 그리면 입력 칸이 새로 만들어져 커서가 사라지므로, 목록 버튼만 숨김/표시
+      const qq = s.value.trim().toLowerCase();
+      box.querySelectorAll('[data-pick]').forEach(b => { b.hidden = !!qq && !b.querySelector('span').textContent.toLowerCase().includes(qq); });
+    });
+  }
+
   /* ---------- 페이지 이동 시 호출 ---------- */
   window.TFTApp = {
     route(name, raw) {
@@ -1541,6 +1677,8 @@
         showAugments();
       } else if (name === 'emblems') {
         showEmblems();
+      } else if (name === 'artifacts') {
+        showArtifacts();
       } else if (VIEWS[name]) {
         showStats(name);
       }
