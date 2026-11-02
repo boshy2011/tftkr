@@ -502,8 +502,9 @@
     // 절반 아래로 쓴 상징은 없어도 가는 덱이라 그림에는 붙이지 않음 (이름 아래 "(선택)" 표시만)
     const emOf = new Map((emblems || []).filter(e => e.always || (e.rate >= EMBLEM_CORE && e.holderRate >= 0.4)).map(e => [e.holder, e]));
     const star = /^r/.test(style || '') ? new Map((stars3 || []).map(s => [s.id, s.rate])) : new Map();
-    // 덱 레벨만큼만 (8렙 덱 8명, 9렙 덱 9명)
-    const ids = pickShown(sample, new Set([...star.keys(), ...emOf.keys()]), slots);
+    // 덱 레벨만큼만 (8렙 덱 8명, 9렙 덱 9명). 보여 주는 순서는 코스트 낮은 순 (같으면 자주 나온 순)
+    const picked = pickShown(sample, new Set([...star.keys(), ...emOf.keys()]), slots);
+    const ids = picked.map((id, i) => ({ id, i, cost: costOf(id) })).sort((a, b) => a.cost - b.cost || a.i - b.i).map(x => x.id);
     return '<div class="mini">' + ids.map(id => {
       const info = champ(id), variant = unitVariant(id, traits);
       const form = variant ? (champInfo[variant].traits || [])[0] : '';
@@ -1648,7 +1649,7 @@
     radiant: { box: 'sv-radiant', query: '&kind=radiant', name: '찬란한 아이템', obj: '찬란한 아이템을', by: '찬란한 아이템으로', isIt: id => /Radiant/i.test(id) && !/Potion/i.test(id) }, // 찬란한 물약은 뺌
   };
   const arViews = {};
-  Object.keys(AR_KINDS).forEach(k => { arViews[k] = { data: null, tiers: '', mode: 'champ', pick: null, q: '', loading: false }; });
+  Object.keys(AR_KINDS).forEach(k => { arViews[k] = { data: null, tiers: '', mode: 'item', pick: null, q: '', loading: false }; }); // 처음엔 앞 버튼(유물·찬템으로 보기)
   const ART_MIN = 50; // 그 챔피언이 그 아이템을 든 판이 50판보다 적으면 숫자가 흔들려서 뺌
   const PAIR_MIN = 10; // 같이 든 아이템: 그 조합이 10판 이상일 때만 (2026-11-02부터 모으기 시작)
 
@@ -1700,7 +1701,7 @@
 
     // 위 칸: 보기 방식 + 검색 + 고를 목록
     let h = '<div class="panel"><div class="ar-top"><div class="em-kinds" role="group" aria-label="보기 방식">' +
-      [['champ', '챔피언으로 보기'], ['item', cfg.by + ' 보기']].map(([m, label]) =>
+      [['item', cfg.by + ' 보기'], ['champ', '챔피언으로 보기']].map(([m, label]) =>
         '<button type="button" class="em-kind" data-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + label + '</button>').join('') + '</div>' +
       '<input class="ar-search" type="search" placeholder="' + (champMode ? '챔피언' : cfg.name) + ' 이름 검색" value="' + esc(v.q) + '" aria-label="검색">' +
       '<span class="sv-info" style="margin:0">패치 ' + esc(d.patch) + '</span></div>';
