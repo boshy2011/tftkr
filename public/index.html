@@ -277,8 +277,7 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .deck-comp .mini { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 46px); gap: 4px; }
 .deck-comp .mini .mu { position: relative; display: block; cursor: help; }
 .deck-comp .mini img { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 7px; border-width: 2px; }
-/* 리롤덱에서 3성으로 완성하는 챔피언: 그림 위에 금색 별, 테두리도 금색 */
-.deck-comp .mini .s3 img { border-color: #e3b955; box-shadow: 0 0 0 1px #e3b955; }
+/* 리롤덱에서 3성으로 완성하는 챔피언: 그림 위에 금색 별 (테두리는 코스트 색 그대로) */
 .deck-comp .mini:has(.s3) { padding-top: 6px; }
 .deck-comp .mini i { position: absolute; left: 50%; top: -7px; transform: translateX(-50%); z-index: 1; padding: 0 3px; border-radius: 4px; background: rgba(15, 20, 30, 0.85); color: #e3b955; font-style: normal; font-size: 9px; line-height: 12px; letter-spacing: -1px; white-space: nowrap; }
 /* 상징을 든 챔피언: 그림 오른쪽 아래 구석에 상징 */
@@ -769,7 +768,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261102-132"></script>
+<script src="/app.js?v=20261102-133"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
