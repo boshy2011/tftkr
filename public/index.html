@@ -187,6 +187,9 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .rank-chip .t { font-family: var(--display); font-size: 20px; color: var(--rc, var(--ink)); }
 .rank-chip .w { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .summary { margin-bottom: 16px; }
+.summary .stats { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.summary .hist { margin-top: 6px; }
+.summary .sum-head small { font-family: var(--body); font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 6px; }
 .matches { display: flex; flex-direction: column; gap: 10px; }
 .match { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--pc); border-radius: 10px; padding: 12px; align-items: center; }
 .m-place { display: flex; flex-direction: column; gap: 1px; font-size: 12px; color: var(--muted); }
@@ -689,7 +692,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261102-88"></script>
+<script src="/app.js?v=20261102-93"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);

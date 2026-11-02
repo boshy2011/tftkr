@@ -272,6 +272,14 @@ async function getMatches(env, regional, ids, db) {
         fetched.map(m => [m.id, JSON.stringify(m), Date.now()]), 'ON CONFLICT(id) DO NOTHING'));
     } catch (e) { /* 저장 못 해도 화면에는 보여 줌 */ }
   }
+  // 참가자 8명의 등수를 기록 (전적검색의 "이번 세트 전체 성적"). 저장소에 있던 게임도 한 번은 넣어 둠
+  if (db && found.size) {
+    try {
+      const rows = [];
+      found.forEach(m => (m.players || []).forEach(p => { if (p.puuid) rows.push([p.puuid, m.id, m.queue, m.set || 0, p.placement, m.datetime || 0]); }));
+      if (rows.length) await db.batch(bulkInsert(db, 'INSERT INTO player_places (puuid, match_id, queue, set_no, placement, played)', 6, rows, 'ON CONFLICT(puuid, match_id) DO NOTHING'));
+    } catch (e) { /* 기록 못 해도 화면에는 보여 줌 */ }
+  }
   return ids.map(id => found.get(id)).filter(Boolean);
 }
 
@@ -298,6 +306,19 @@ async function player(url, env) {
     ]);
     const db = await dbOpen;
     const matches = await getMatches(env, r.regional, ids, db && db.env.DB);
+    // 이번 세트 랭크 전체 성적: 사이트가 모은 게임(수집·전적검색)에서 이 플레이어의 등수별 횟수
+    let record = null;
+    if (db) {
+      try {
+        const set = Number(await getMeta(db.env, 'tft_set')) || 0;
+        const rows = (await db.env.DB
+          .prepare('SELECT placement, COUNT(*) AS n FROM player_places WHERE puuid = ? AND queue = ? AND set_no = ? GROUP BY placement')
+          .bind(acc.puuid, QUEUE_RANKED, set).all()).results;
+        const hist = [0, 0, 0, 0, 0, 0, 0, 0];
+        rows.forEach(x => { if (x.placement >= 1 && x.placement <= 8) hist[x.placement - 1] += Number(x.n); });
+        record = { set, hist };
+      } catch (e) { record = null; }
+    }
 
     const rank = q => { const i = LEAGUE_ORDER.indexOf(q); return i < 0 ? 99 : i; };
     return json({
@@ -310,6 +331,7 @@ async function player(url, env) {
       matches,
       // Riot 요청 한도에 걸려 못 받은 게임 수 (화면에서 안내)
       missing: ids.length - matches.length,
+      record,
       start,
       more: ids.length === count,
     }, 200, 60);
@@ -739,6 +761,8 @@ async function cleanup(env, now) {
   const stmts = [env.DB.prepare('DELETE FROM seen WHERE created < ?').bind(now - SEEN_KEEP_DAYS * 86400e3)];
   // 전적검색용 게임 기록은 14일 보관
   stmts.push(env.DB.prepare('DELETE FROM match_cache WHERE created < ?').bind(now - 14 * 86400e3));
+  // 플레이어 등수 기록은 한 세트 길이쯤(120일) 보관
+  stmts.push(env.DB.prepare('DELETE FROM player_places WHERE played < ?').bind(now - 120 * 86400e3));
   if (set) {
     // 패치 이름이 "18.5c"처럼 세트 번호로 시작하므로, 세트 번호가 지금보다 작은 패치를 골라 지움
     const patches = (await env.DB.prepare('SELECT DISTINCT patch FROM t_patches UNION SELECT DISTINCT patch FROM deck_examples').all()).results
@@ -904,6 +928,9 @@ async function refreshLadder(env, r) {
 
 function addMatch(agg, m, patchState) {
   const i = m.info;
+  // 참가자마다 등수 기록 (전적검색의 "이번 세트 전체 성적"). 랭크가 아닌 게임도 기록
+  const mid = m.metadata && m.metadata.match_id;
+  if (mid) for (const p of i.participants || []) if (p.puuid) (agg.places = agg.places || []).push([p.puuid, mid, i.queue_id, i.tft_set_number || 0, p.placement, i.game_datetime || 0]);
   if (i.queue_id !== QUEUE_RANKED) return;
   // 새 세트 게임이 처음 보이면 패치 번호를 "세트.1"로 다시 시작
   if (i.tft_set_number > patchState.set) {
@@ -1077,6 +1104,9 @@ async function save(env, agg, done, now, patchState, tier) {
   const db = env.DB;
   const stmts = [];
   const STAT = 'games, place_sum, top4, wins';
+  if (agg.places && agg.places.length) {
+    stmts.push(...bulkInsert(db, 'INSERT INTO player_places (puuid, match_id, queue, set_no, placement, played)', 6, agg.places, 'ON CONFLICT(puuid, match_id) DO NOTHING'));
+  }
   for (const [patch, a] of agg) {
     stmts.push(...bulkInsert(db, 'INSERT INTO t_patches (patch, tier, matches, updated)', 4, [[patch, tier, a.matches, now]],
       'ON CONFLICT(patch, tier) DO UPDATE SET matches = t_patches.matches + excluded.matches, updated = excluded.updated'));

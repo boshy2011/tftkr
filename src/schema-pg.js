@@ -1,7 +1,7 @@
 // Supabase(Postgres) 표. 서버가 처음 연결할 때 없으면 만듦
 // 시각(ms)은 32비트를 넘으므로 BIGINT
 // 표 구조를 바꾸면 이 번호를 올림 → 다음 수집 때 한 번만 아래 SQL을 실행
-export const SCHEMA_VERSION = '5';
+export const SCHEMA_VERSION = '6';
 
 export const PG_SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
@@ -96,6 +96,14 @@ CREATE TABLE IF NOT EXISTS t_deck_traits (
 
 -- 전적검색에서 받은 게임 기록 (정리한 JSON). 같은 게임을 Riot에 다시 요청하지 않게 14일 보관
 CREATE TABLE IF NOT EXISTS match_cache (id TEXT PRIMARY KEY, body TEXT NOT NULL, created BIGINT NOT NULL);
+
+-- 플레이어마다 게임 등수 (전적검색의 "이번 세트 전체 성적"). 수집한 게임과 전적검색으로 받은 게임의 참가자 8명 모두 기록
+CREATE TABLE IF NOT EXISTS player_places (
+  puuid TEXT NOT NULL, match_id TEXT NOT NULL, queue INTEGER NOT NULL, set_no INTEGER NOT NULL,
+  placement INTEGER NOT NULL, played BIGINT NOT NULL,
+  PRIMARY KEY (puuid, match_id)
+);
+CREATE INDEX IF NOT EXISTS player_places_by_puuid ON player_places (puuid, queue, set_no);
 
 CREATE TABLE IF NOT EXISTS deck_examples (
   patch TEXT NOT NULL, deck TEXT NOT NULL,

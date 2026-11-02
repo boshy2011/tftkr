@@ -52,7 +52,7 @@ const player = (place, level, units) => ({
   traits: [{ name: 'TFT18_Brawler', num_units: 4, style: 2, tier_current: 2 }],
   units,
 });
-const match = t => ({ info: {
+const match = t => ({ metadata: { match_id: 'KR_' + t }, info: {
   queue_id: 1100, tft_set_number: 18, game_datetime: Date.parse('2026-10-30T12:00:00+09:00') + t,
   participants: [1, 2, 3, 4, 5, 6, 7, 8].map(p => player(p, p < 3 ? 9 : 8, [
     unit('TFT18_Sett', 3, 1, ['TFT_Item_InfinityEdge', 'TFT_Item_GiantSlayer', 'TFT_Item_Bramble']),
@@ -183,6 +183,13 @@ ok(droppedOld && oldLeft === 0 && curLeft === unitsAfter && !(await w.dropOldPat
   const p3 = await pick();
   ok(p1 === 'd' && p2 === 'm' && p3 === 'e', `수집 차례: 마스터 이상 다 봄→다이아(${p1}), 마스터 오래됨→마스터(${p2}), 다이아까지 다 봄→에메랄드(${p3})`);
   await pgl.query("DELETE FROM players");
+}
+
+// 플레이어마다 등수 기록: 게임 2판 × 참가자 8명. 1등(p1)은 두 번 다 1등
+{
+  const n = Number((await pgl.query('SELECT COUNT(*) AS n FROM player_places')).rows[0].n);
+  const p1 = (await pgl.query("SELECT placement, COUNT(*) AS n FROM player_places WHERE puuid = 'p1' AND queue = 1100 AND set_no = 18 GROUP BY placement")).rows.map(r => [r.placement, Number(r.n)]);
+  ok(n === 16 && p1.length === 1 && p1[0][0] === 1 && p1[0][1] === 2, `플레이어 등수 기록: ${n}줄, p1 = ${JSON.stringify(p1)}`);
 }
 
 // 수집 기간: 지금 패치(18.5c)만 계속 (목표 없음)

@@ -254,15 +254,25 @@
       const q = QUEUE_TYPES[l.queue] || l.queue;
       if (l.tier) {
         const tierName = (TIERS_KO[l.tier] || l.tier) + (['MASTER', 'GRANDMASTER', 'CHALLENGER'].includes(l.tier) ? '' : ' ' + l.rank);
-        const games = (l.wins || 0) + (l.losses || 0);
+        // Riot 리그 기록의 wins·losses는 TFT에서 순방(4등 안)·비순방 횟수. 랭크만 자세히, 더블 업은 티어·점수만
+        const games = (l.wins || 0) + (l.losses || 0), ranked = l.queue === 'RANKED_TFT';
         h += '<div class="rank-chip" style="--rc:' + (TIER_COLOR[l.tier] || 'var(--ink)') + '"><div class="q">' + esc(q) + '</div>' +
           '<div class="t">' + esc(tierName) + ' · ' + l.lp + 'LP</div>' +
-          '<div class="w">' + games + '게임 · 1등 ' + (l.wins || 0) + '회</div></div>';
+          (ranked ? '<div class="w" title="Riot 랭크 기록은 순방(1~4등)·비순방 횟수만 줘요. 1등 횟수는 아래 전체 성적에 있어요">' + games + '게임 · 순방 ' + (l.wins || 0) + '회 · 비순방 ' + (l.losses || 0) + '회' +
+            (games ? ' · 순방률 ' + Math.round((l.wins || 0) / games * 100) + '%' : '') + '</div>' : '') + '</div>';
       } else if (l.ratedTier) {
         h += '<div class="rank-chip"><div class="q">' + esc(q) + '</div><div class="t">' + esc(l.ratedTier) + '</div><div class="w">' + (l.ratedRating || 0) + '점</div></div>';
       }
     });
     h += '</div>';
+
+    // 이번 세트 랭크 전체 성적: 사이트가 모은 게임(랭커 수집 + 전적검색)에서 이 플레이어의 등수별 횟수
+    const rec = d.record;
+    if (rec && rec.hist && rec.hist.some(n => n)) {
+      const total = rec.hist.reduce((a, b) => a + b, 0);
+      h += '<div class="panel summary"><div class="sum-head">이번 세트 랭크 전체 성적 <small>' + total + '게임 · 이 사이트가 모은 게임 기준</small></div>' +
+        placeStats(rec.hist) + '</div>';
+    }
 
     // 게임 종류 탭 (전체 / 랭크 / 더블 업 / 일반 / 초고속): 받은 게임 중 그 종류만 정리해서 보여 줌
     const shown = s.matches.filter(m => s.queue === 'all' || queueGroup(m.queue) === s.queue);
@@ -317,15 +327,12 @@
       c.games++; c.place += p.placement;
     }));
     const unitsTop = Object.values(uc).sort((a, b) => b.games - a.games || a.place / a.games - b.place / b.games).slice(0, 6);
-    const stat = (k, v, cls) => '<div class="stat"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div></div>';
+    // 등수별 횟수 (1~8등)
+    const hist = [0, 0, 0, 0, 0, 0, 0, 0];
+    mine.forEach(p => { if (p.placement >= 1 && p.placement <= 8) hist[p.placement - 1]++; });
     return '<div class="panel summary">' +
       '<div class="sum-head">최근 ' + n + '게임 정리</div>' +
-      '<div class="stats">' +
-        stat('평균 등수', avg.toFixed(2), avg <= 4 ? 'good' : avg >= 5 ? 'bad' : '') +
-        stat('순방률', Math.round(top4 / n * 100) + '% <small>' + top4 + '/' + n + '</small>') +
-        stat('1등', wins + '회 <small>' + Math.round(wins / n * 100) + '%</small>') +
-        stat('평균 피해', dmg) +
-      '</div>' +
+      placeStats(hist, [['평균 피해', dmg]]) +
       '<div class="sum-sec">등수 흐름 <small>(왼쪽이 최근)</small></div>' +
       '<div class="place-run">' + mine.map(p => '<span style="--pc:' + placeColor(p.placement) + '">' + p.placement + '</span>').join('') + '</div>' +
       (traitsTop.length ? '<div class="sum-sec">많이 쓴 시너지</div><div class="sum-list">' + traitsTop.map(c =>
@@ -338,6 +345,27 @@
       '</div>';
   }
 
+  // 등수별 횟수(1~8등) → 평균 등수 · 1등 횟수 · 승률 · 순방 횟수 · 순방률 칸과 등수별 횟수 그래프
+  // extra: 뒤에 더 붙일 칸 [[이름, 값]]
+  function placeStats(hist, extra) {
+    const n = hist.reduce((a, b) => a + b, 0) || 1;
+    const wins = hist[0], top4 = hist[0] + hist[1] + hist[2] + hist[3];
+    const avg = hist.reduce((a, c, i) => a + c * (i + 1), 0) / n;
+    const maxH = Math.max(1, ...hist);
+    const stat = (k, v, cls) => '<div class="stat"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div></div>';
+    const pct = x => Math.round(x / n * 100) + '%';
+    return '<div class="stats">' +
+        stat('평균 등수', avg.toFixed(2), avg <= 4 ? 'good' : avg >= 5 ? 'bad' : '') +
+        stat('1등 횟수', '<span style="color:var(--t5)">' + wins + '회</span> <small>' + n + '게임 중</small>') +
+        stat('승률 (1등률)', '<span style="color:var(--t5)">' + pct(wins) + '</span>') +
+        stat('순방 횟수 (1~4등)', top4 + '회 <small>' + n + '게임 중</small>') +
+        stat('순방률 (1~4등)', pct(top4), top4 / n >= 0.5 ? 'good' : top4 / n < 0.4 ? 'bad' : '') +
+        (extra || []).map(([k, v]) => stat(k, v)).join('') +
+      '</div>' +
+      '<div class="sum-sec">등수별 횟수</div>' +
+      '<div class="hist">' + hist.map((c, i) =>
+        '<div><span>' + c + '회</span><i style="height:' + Math.max(2, Math.round(c / maxH * 56)) + 'px;--hc:' + placeColor(i + 1) + '"></i><b>' + (i + 1) + '등</b></div>').join('') + '</div>';
+  }
   const placeColor = p => p === 1 ? 'var(--t5)' : p <= 4 ? 'var(--cool)' : 'var(--t1)';
   function traitIcon(t) {
     const info = trait(t.id);
@@ -644,7 +672,8 @@
         Object.assign(o, { name: info.name, img: info.img, cost: info.cost || 0, three: (r.three_star || 0) / r.games });
       } else if (k === 'items' || k === 'augs') {
         const info = k === 'items' ? item(r.id) : augment(r.id);
-        Object.assign(o, { name: info.name, img: info.img });
+        // 증강으로 받는 상징(…Augment)은 일반 상징과 이름이 같아서 "(증강)"을 붙여 구분
+        Object.assign(o, { name: info.name + (k === 'items' && isAugEmblem(r.id) ? ' (증강)' : ''), img: info.img });
       } else {
         const [traitId, carryId] = r.id.split('|');
         const t = trait(traitId), c = carryId && carryId !== '-' ? champ(carryId) : null;
@@ -1196,6 +1225,8 @@
   // 상징을 고르면 그 상징을 실제로 든 덱을 "상징을 넣은 판수"가 많은 순으로 보여 줌.
   // 상징을 든 판이 이보다 적은 덱은 숫자가 흔들려서 목록에서 뺌
   const EMBLEM_MIN = 20;
+  // 상징 2개 이상 조합은 함께 넣은 판이 드물어서 기준을 낮춤
+  const COMBO_MIN = 10;
   // picks: 고른 상징들 (여러 개 고를 수 있음, 고른 순서대로)
   // kind: 상징을 고른 뒤 보여 줄 덱 종류 (all 전체, reroll 리롤, l8 8렙, l9 9렙)
   // open/details: 펼쳐 둔 덱과 받아 둔 덱 상세 (덱 순위와 같은 /api/deck)
@@ -1340,7 +1371,8 @@
         });
       });
       const fits = r => picked.length > 1 || r.bumps.every(b => b.usual || r.n / Math.max(1, r.games) >= 0.06);
-      const rows = allRows.filter(r => r.minN >= EMBLEM_MIN && fits(r)).sort((a, b) => (b.n - a.n) || (a.avgWith - b.avgWith));
+      const minGames = picked.length > 1 ? COMBO_MIN : EMBLEM_MIN;
+      const rows = allRows.filter(r => r.minN >= minGames && fits(r)).sort((a, b) => (b.n - a.n) || (a.avgWith - b.avgWith));
       // 덱 종류 필터 (리롤·8렙·9렙): 종류마다 몇 개인지 같이 보여 줌
       const kindCount = Object.fromEntries(EM_KINDS.map(([k]) => [k, k === 'all' ? rows.length : rows.filter(r => kindOf(r.style) === k).length]));
       if (emView.kind !== 'all' && !kindCount[emView.kind]) emView.kind = 'all';
@@ -1379,7 +1411,7 @@
             // 상징마다 누구에게 줬는지 (그 덱에서 그 상징을 든 챔피언, 많이 든 순)
             '<div class="em-per">' + r.per.map(p => emblemHolders(p, r, picked.length > 1)).join('') + '</div>' +
             '</div>' + (open ? emDetailHtml(r.id, true) : '');
-        }).join('') + '</div>' : '<div class="hint">' + (picked.length > 1 ? '고른 상징을 모두 함께 넣은 판이 ' + EMBLEM_MIN + '판 이상인 덱이 아직 없어요. 함께 넣은 판은 이제부터 모아서, 게임이 쌓이면 보여 드릴게요.'
+        }).join('') + '</div>' : '<div class="hint">' + (picked.length > 1 ? '고른 상징을 모두 함께 넣은 판이 ' + COMBO_MIN + '판 이상인 덱이 아직 없어요. 함께 넣은 판은 이제부터 모아서, 게임이 쌓이면 보여 드릴게요.'
             : allRows.length ? '이 상징을 ' + EMBLEM_MIN + '판 이상 쓴 덱이 아직 없어요. 게임이 더 모이면 보여 드릴게요.' : '아직 기록이 없어요.') + '</div>') + '</div>';
     } else {
       h += '<div class="state" style="margin-top:14px"><span>위에서 상징을 골라 주세요.</span></div>';
