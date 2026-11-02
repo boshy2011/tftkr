@@ -346,7 +346,7 @@
   const QUEUE_TABS = [['all', '전체'], ['ranked', '랭크'], ['doubleup', '더블 업'], ['normal', '일반'], ['turbo', '초고속'], ['etc', '기타']];
   const queueGroup = q => ({ 1100: 'ranked', 1160: 'doubleup', 1090: 'normal', 1130: 'turbo', 1210: 'turbo' })[q] || 'etc';
 
-  // 최근 게임 정리: 평균 등수·순방·1등·평균 피해, 등수 흐름, 많이 쓴 시너지·챔피언
+  // 최근 게임 정리: 평균 등수·순방·1등, 등수 흐름, 많이 쓴 시너지·챔피언
   function playerSummary(matches, puuid) {
     // 혼자 하는 모드(참가자 1명)는 등수가 의미 없어서 정리에서 뺌
     const mine = matches.filter(m => m.players.length > 1).map(m => m.players.find(p => p.puuid === puuid)).filter(Boolean);
@@ -354,7 +354,6 @@
     const n = mine.length;
     const avg = mine.reduce((x, p) => x + p.placement, 0) / n;
     const top4 = mine.filter(p => p.placement <= 4).length, wins = mine.filter(p => p.placement === 1).length;
-    const dmg = Math.round(mine.reduce((x, p) => x + (p.damage || 0), 0) / n);
     // 그 판의 대표 시너지 = 2명 이상 시너지 중 단계가 가장 높은 것 (같으면 인원 많은 것)
     const tc = {};
     mine.forEach(p => {
@@ -376,7 +375,7 @@
     mine.forEach(p => { if (p.placement >= 1 && p.placement <= 8) hist[p.placement - 1]++; });
     return '<div class="panel summary">' +
       '<div class="sum-head">최근 ' + n + '게임 정리</div>' +
-      placeStats(hist, [['평균 피해', dmg]]) +
+      placeStats(hist, []) +
       '<div class="sum-sec">등수 흐름 <small>(왼쪽이 최근)</small></div>' +
       '<div class="place-run">' + mine.map(p => '<span style="--pc:' + placeColor(p.placement) + '">' + p.placement + '</span>').join('') + '</div>' +
       (traitsTop.length ? '<div class="sum-sec">많이 쓴 시너지</div><div class="sum-list">' + traitsTop.map(c =>
@@ -539,9 +538,6 @@
     if (!me) return '';
     const traits = me.traits.slice().sort((a, b) => (b.style - a.style) || (b.n - a.n));
     const units = me.units.slice().sort((a, b) => (b.rarity - a.rarity) || (b.star - a.star));
-    // 플레이어에게 준 피해: 로비에서 몇 번째로 많은지, 막대는 로비 최고 피해 기준
-    const maxDmg = Math.max(1, ...m.players.map(p => p.damage || 0));
-    const dmgRank = 1 + m.players.filter(p => (p.damage || 0) > (me.damage || 0)).length;
     let lobby = '';
     m.players.forEach(p => {
       const link = p.name ? '<a href="' + playerPath(region, p.name, p.tag) + '">' + esc(p.name) + '<span style="color:var(--muted)">#' + esc(p.tag) + '</span></a>' : '<span>(이름 없음)</span>';
@@ -553,7 +549,6 @@
       '<div>' + traitChips(traits, 8) + '<div class="m-units">' + units.map(u => unitCard(u, me.traits)).join('') + '</div></div>' +
       '<div class="m-side">' +
       ((me.augments || []).length ? '<div class="m-augs">' + me.augments.map(id => { const x = augment(id); return img(x.img, '', x.name); }).join('') + '</div>' : '') +
-      '<div class="m-dmg"><small>플레이어 피해</small><b>' + (me.damage || 0) + '</b><small>로비 ' + dmgRank + '위</small><i style="width:' + Math.round((me.damage || 0) / maxDmg * 100) + '%"></i></div>' +
       '<span>레벨 ' + me.level + '</span>' +
       '<button class="btn ghost" type="button" data-lobby="' + i + '" style="padding:5px 10px;font-size:13px">로비 보기</button></div>' +
       '<div class="lobby" id="lobby-' + i + '" hidden>' + lobby + '</div>' +

@@ -475,10 +475,6 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .sum-champ { width: 28px; height: 28px; border-radius: 999px; border: 2px solid var(--cc); object-fit: cover; }
 .sum-item[data-unit], .unit[data-unit] { cursor: help; }
 .match .tchips { margin: 0 0 8px; }
-.m-dmg { position: relative; display: grid; justify-items: end; padding-bottom: 6px; min-width: 96px; }
-.m-dmg b { font-family: var(--mono); font-size: 20px; color: var(--ink); line-height: 1.1; }
-.m-dmg small { font-size: 11px; color: var(--muted); }
-.m-dmg i { position: absolute; right: 0; bottom: 0; height: 3px; border-radius: 2px; background: var(--bad); }
 
 /* 상징 추천 */
 .em-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
@@ -682,8 +678,6 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   .match { padding: 10px; gap: 8px; }
   .m-units { gap: 4px; }
   .unit .u { width: 38px; height: 38px; }
-  .m-dmg { justify-items: start; min-width: 0; }
-  .m-dmg i { left: 0; right: auto; }
 }
 </style>
 </head>
@@ -775,7 +769,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261102-127"></script>
+<script src="/app.js?v=20261102-130"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
