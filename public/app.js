@@ -154,7 +154,8 @@
     const tag = (cut >= 0 ? t.slice(cut + 1).trim() : '') || DEFAULT_TAG[region] || 'KR1';
     return { name, tag };
   }
-  const playerHash = (region, name, tag) => '#player/' + region + '/' + encodeURIComponent(name + '#' + tag);
+  // 전적 주소 (/player/kr/닉네임%23태그). 메뉴처럼 페이지를 새로 불러오며 이동함
+  const playerPath = (region, name, tag) => '/player/' + region + '/' + encodeURIComponent(name + '#' + tag);
 
   $('q-form').addEventListener('submit', e => {
     e.preventDefault();
@@ -162,7 +163,7 @@
     const { name, tag } = parseId($('q-name').value, region);
     if (!name) { $('q-msg').textContent = '닉네임을 입력해 주세요. 예: 닉네임#KR1'; return; }
     save('tft.region', region);
-    location.hash = playerHash(region, name, tag);
+    location.href = playerPath(region, name, tag);
   });
 
   function remember(region, name, tag) {
@@ -182,7 +183,7 @@
       b.textContent = r.id + (r.region !== 'kr' ? ' (' + r.region.toUpperCase() + ')' : '');
       b.addEventListener('click', () => {
         const p = parseId(r.id, r.region);
-        location.hash = playerHash(r.region, p.name, p.tag);
+        location.href = playerPath(r.region, p.name, p.tag);
       });
       box.appendChild(b);
     });
@@ -377,13 +378,14 @@
   // 덱 순위 목록의 챔피언 그림: 마우스를 올리면 설명 카드, 럭스는 형태(요정 등)를 글자로 표시.
   // 리롤덱이면 3성으로 완성하는 챔피언 위에 ★★★ (stars3: 서버가 준 3성 챔피언과 3성 비율)
   function deckUnits(sample, traits, style, stars3, emblems) {
-    // 상징을 주로 한 챔피언이 드는 덱이면(그 상징의 40% 이상) 그 챔피언 그림 구석에 상징
-    const emOf = new Map((emblems || []).filter(e => e.holderRate >= 0.4).map(e => [e.holder, e]));
+    // 상징을 주로 한 챔피언이 드는 덱이면(그 상징의 40% 이상, 또는 always) 그 챔피언 그림 구석에 상징
+    const emOf = new Map((emblems || []).filter(e => e.always || e.holderRate >= 0.4).map(e => [e.holder, e]));
     const star = /^r/.test(style || '') ? new Map((stars3 || []).map(s => [s.id, s.rate])) : new Map();
     // 3성 챔피언이 10명 밖으로 밀리지 않게 먼저 자리를 잡고, 나머지는 원래 순서대로
     const others = sample.filter(id => !star.has(id)).slice(0, Math.max(0, 10 - star.size));
     const ids = sample.filter(id => star.has(id) || others.includes(id));
     star.forEach((r, id) => { if (!ids.includes(id)) ids.push(id); });
+    emOf.forEach((e, id) => { if (!ids.includes(id)) ids.push(id); });
     return '<div class="mini">' + ids.map(id => {
       const info = champ(id), variant = unitVariant(id, traits);
       const form = variant ? (champInfo[variant].traits || [])[0] : '';
@@ -414,7 +416,7 @@
     const dmgRank = 1 + m.players.filter(p => (p.damage || 0) > (me.damage || 0)).length;
     let lobby = '';
     m.players.forEach(p => {
-      const link = p.name ? '<a href="' + playerHash(region, p.name, p.tag) + '">' + esc(p.name) + '<span style="color:var(--muted)">#' + esc(p.tag) + '</span></a>' : '<span>(이름 없음)</span>';
+      const link = p.name ? '<a href="' + playerPath(region, p.name, p.tag) + '">' + esc(p.name) + '<span style="color:var(--muted)">#' + esc(p.tag) + '</span></a>' : '<span>(이름 없음)</span>';
       lobby += '<div class="lobby-row' + (p.puuid === puuid ? ' me' : '') + '"><b style="color:' + placeColor(p.placement) + '">#' + p.placement + '</b>' + link +
         miniUnits(p.units.slice().sort((a, b) => b.rarity - a.rarity)) + '</div>';
     });
@@ -1121,11 +1123,15 @@
   }
 
   /* ---------- 상징 추천 ---------- */
-  // 상징을 고르면 그 상징을 실제로 든 덱을 "상징을 들었을 때 평균 등수" 순으로 보여 줌.
-  // 판수가 너무 적은 덱은 숫자가 흔들려서 뒤로 보냄
-  const EMBLEM_MIN = 5;
+  // 상징을 고르면 그 상징을 실제로 든 덱을 "상징을 넣은 판수"가 많은 순으로 보여 줌.
+  // 상징을 든 판이 이보다 적은 덱은 숫자가 흔들려서 목록에서 뺌
+  const EMBLEM_MIN = 20;
   // picks: 고른 상징들 (여러 개 고를 수 있음, 고른 순서대로)
-  const emView = { data: null, tiers: '', picks: [], loading: false };
+  // kind: 상징을 고른 뒤 보여 줄 덱 종류 (all 전체, reroll 리롤, l8 8렙, l9 9렙)
+  // open/details: 펼쳐 둔 덱과 받아 둔 덱 상세 (덱 순위와 같은 /api/deck)
+  const emView = { data: null, tiers: '', picks: [], loading: false, kind: 'all', open: new Set(), details: {} };
+  const EM_KINDS = [['all', '전체'], ['reroll', '리롤'], ['l8', '8렙'], ['l9', '9렙']];
+  const kindOf = style => !style ? '' : style[0] === 'r' ? 'reroll' : style === 'l9' ? 'l9' : 'l8';
 
   async function showEmblems() {
     const box = $('sv-emblems');
@@ -1138,8 +1144,10 @@
       const [data] = await Promise.all([api('/api/emblems?tiers=' + asked), loadDD(), loadChampInfo()]);
       emView.data = data;
       emView.tiers = asked;
+      emView.open = new Set();
+      emView.details = {};
+      // 처음에는 아무 상징도 고르지 않은 상태로 시작
       emView.picks = emView.picks.filter(id => data.emblems.some(e => e.id === id));
-      if (!emView.picks.length && data.emblems[0]) emView.picks = [data.emblems[0].id];
       renderEmblems();
     } catch (e) {
       box.innerHTML = errorBox(e.code);
@@ -1176,69 +1184,169 @@
 
     const picked = emView.picks.map(id => d.emblems.find(e => e.id === id)).filter(Boolean);
     if (picked.length) {
-      // 고른 상징을 모두 쓴 기록이 있는 덱. 없으면 하나라도 쓴 덱으로 보여 줌
-      const lists = picked.map(e => new Map(e.decks.map(x => [x.deck, x])));
-      const all = [...new Set(picked.flatMap(e => e.decks.map(x => x.deck)))];
-      let ids = all.filter(id => lists.every(m => m.has(id)));
-      const together = ids.length > 0 || picked.length === 1;
-      if (!ids.length) ids = all;
-      const rows = ids.map(id => {
+      // 상징 1개: 그 상징을 든 판 기준. 2개 이상: 고른 상징을 한 보드에 "모두 함께" 넣은 판만 셈
+      // (상징마다 따로 센 기록을 더하지 않음 → 등수·판수가 실제로 같이 넣었을 때 성적)
+      let perOf;
+      if (picked.length === 1) {
+        const m = new Map(picked[0].decks.map(x => [x.deck, x]));
+        perOf = id => (m.has(id) ? [{ e: picked[0], x: m.get(id) }] : []);
+      } else {
+        const want = picked.map(e => e.id);
+        const fits = combo => { const set = combo.split('|'); return want.every(id => set.includes(id)); };
+        const byDeck = new Map();
+        (d.combos || []).filter(c => fits(c.combo)).forEach(c => {
+          const t = byDeck.get(c.deck) || { n: 0, place_sum: 0, holders: new Map() };
+          t.n += c.n; t.place_sum += c.place_sum;
+          byDeck.set(c.deck, t);
+        });
+        (d.comboHolders || []).filter(h => fits(h.combo) && byDeck.has(h.deck) && want.includes(h.item)).forEach(h => {
+          const t = byDeck.get(h.deck);
+          const key = h.item + '\n' + h.unit;
+          const x = t.holders.get(key) || { item: h.item, unit: h.unit, n: 0, place_sum: 0 };
+          x.n += h.n; x.place_sum += h.place_sum;
+          t.holders.set(key, x);
+        });
+        perOf = id => {
+          const t = byDeck.get(id);
+          if (!t) return [];
+          return picked.map(e => ({ e, x: { n: t.n, place_sum: t.place_sum,
+            holders: [...t.holders.values()].filter(x => x.item === e.id).sort((a, b) => b.n - a.n).slice(0, 3) } }));
+        };
+      }
+      const ids = picked.length === 1 ? picked[0].decks.map(x => x.deck) : Object.keys(d.decks).filter(id => perOf(id).length);
+      const together = true;
+      const allRows = ids.map(id => {
         const deckRow = d.decks[id] || {};
         const [traitId, carryId] = id.split('|');
         let sample = [], traits = [];
         try { sample = JSON.parse(deckRow.sample || '[]'); } catch (err) {}
         try { traits = JSON.parse(deckRow.traits || '[]'); } catch (err) {}
-        const per = picked.map((e, i) => ({ e, x: lists[i].get(id) })).filter(p => p.x);
-        const n = per.reduce((a, p) => a + p.x.n, 0), ps = per.reduce((a, p) => a + p.x.place_sum, 0);
-        // 판수 기준은 고른 상징 중 가장 적게 쓴 것
-        const minN = together ? Math.min(...per.map(p => p.x.n)) : n;
+        const per = perOf(id);
+        // 2개 이상이면 per마다 같은 판(함께 넣은 판)이라 첫 것만 셈
+        const n = picked.length === 1 ? per[0].x.n : per[0].x.n, ps = picked.length === 1 ? per[0].x.place_sum : per[0].x.place_sum;
+        const minN = n;
         return { id, per, n, minN, avgWith: ps / n, traitId, carryId, sample, traits,
           style: deckStyle(deckRow), stars3: deckRow.stars3,
           games: deckRow.games || 0, avg: deckRow.games ? deckRow.place_sum / deckRow.games : 0, top4: deckRow.games ? deckRow.top4 / deckRow.games : 0 };
       });
-      // 판수가 충분한 덱을 먼저 (상징 넣었을 때 평균 등수 순), 적은 덱은 뒤에
-      rows.sort((a, b) => ((b.minN >= EMBLEM_MIN) - (a.minN >= EMBLEM_MIN)) || (a.avgWith - b.avgWith));
+      // 상징을 든 판이 적은 덱은 빼고, 그 상징을 많이 넣은 덱부터 (같으면 상징 넣었을 때 평균 등수 순)
+      const rows = allRows.filter(r => r.minN >= EMBLEM_MIN).sort((a, b) => (b.n - a.n) || (a.avgWith - b.avgWith));
+      // 덱 종류 필터 (리롤·8렙·9렙): 종류마다 몇 개인지 같이 보여 줌
+      const kindCount = Object.fromEntries(EM_KINDS.map(([k]) => [k, k === 'all' ? rows.length : rows.filter(r => kindOf(r.style) === k).length]));
+      if (emView.kind !== 'all' && !kindCount[emView.kind]) emView.kind = 'all';
+      const shown = emView.kind === 'all' ? rows : rows.filter(r => kindOf(r.style) === emView.kind);
+      const kindBar = '<div class="em-kinds" role="group" aria-label="덱 종류">' + EM_KINDS.map(([k, label]) =>
+        '<button type="button" class="em-kind' + (k === 'all' ? '' : ' ' + k) + '" data-kind="' + k + '" aria-pressed="' + (emView.kind === k) + '"' + (kindCount[k] ? '' : ' disabled') + '>' +
+          label + '<small>' + kindCount[k] + '</small></button>').join('') + '</div>';
       const title = picked.map(e => name(e.id)).join(' + ') + ' 상징과 어울리는 덱';
       const hint = picked.length === 1
-        ? '랭커들이 이 상징을 ' + picked[0].uses + '번 썼어요. 위쪽일수록 상징을 넣었을 때 성적이 좋아요.'
-        : together ? '고른 상징들을 모두 넣어 쓴 기록이 있는 덱이에요. 상징마다 따로 센 기록이라 같은 판에 함께 넣었다는 뜻은 아니에요.'
-          : '고른 상징을 모두 쓴 덱이 아직 없어서, 하나라도 쓴 덱을 보여 드려요.';
+        ? '랭커들이 이 상징을 ' + picked[0].uses + '번 썼어요. 이 상징을 많이 넣은 덱부터 보여 줘요.'
+        : '고른 상징을 한 보드에 모두 함께 넣은 판만 센 성적이에요. 상징마다 따로 센 기록은 더하지 않았어요.';
       h += '<div class="panel" style="margin-top:14px"><div class="em-head"><span class="em-icons">' +
         picked.map(e => { const it = item(e.id); return img(it.img, 'em-ico big', it.name); }).join('') + '</span>' +
         '<div><h2>' + esc(title) + '</h2><div class="hint">' + hint + ' 덱마다 상징을 누구에게 줬는지(비율 · 그때 평균 등수)도 나와요.</div></div></div>' +
-        (rows.length ? '<div class="em-decks">' + rows.slice(0, 20).map((r, i) => {
+        (rows.length ? kindBar : '') +
+        (shown.length ? '<div class="em-decks">' + shown.slice(0, 20).map((r, i) => {
           const t = trait(r.traitId), c = r.carryId && r.carryId !== '-' ? champ(r.carryId) : null;
           const cls = r.avgWith <= 4 ? 'good' : r.avgWith >= 4.7 ? 'bad' : '';
-          return '<div class="em-deck">' +
+          const open = emView.open.has(r.id);
+          return '<div class="em-deck' + (open ? ' open' : '') + '" data-deck="' + esc(r.id) + '" tabindex="0" title="눌러서 덱 상세 보기">' +
             '<div class="em-rank">' + (i + 1) + '</div>' +
             '<div class="em-main"><div class="nm">' + traitIcon({ id: r.traitId, style: 4, n: '' }) +
               (c ? img(c.img, '', c.name, '--cc:' + COST_VAR(costOf(r.carryId))) : '') +
               '<b>' + esc(t.name) + (c ? '<small>' + esc(c.name) + ' 캐리</small>' : '') + '</b>' +
               (r.style ? '<span class="style-tag ' + r.style + '">' + STYLE_LABEL[r.style] + '</span>' : '<span class="style-wait">집계 중</span>') + '</div>' +
-              (r.sample.length ? '<div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3) + traitChips(r.traits, 8) + '</div>' : '') +
+              // 고른 상징마다 가장 많이 든 챔피언 그림에 상징을 붙여서, 누구에게 주는지 한눈에 보이게
+              (r.sample.length ? '<div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3,
+                r.per.filter(p => p.x.holders && p.x.holders[0]).map(p => ({ id: p.e.id, holder: p.x.holders[0].unit, holderRate: p.x.holders[0].n / p.x.n, always: true }))) +
+                traitChips(r.traits, 8) + '</div>' : '') +
             '</div>' +
             '<div class="em-stats">' +
-              '<div><small>상징 넣었을 때</small><b class="' + cls + '">' + r.avgWith.toFixed(2) + '등</b><small>' + r.n + '판' + (r.minN < EMBLEM_MIN ? ' · 판수 적음' : '') + '</small></div>' +
+              '<div><small>상징 넣었을 때</small><b class="' + cls + '">' + r.avgWith.toFixed(2) + '등</b><small>' + r.n + '판' + '</small></div>' +
               (r.games ? '<div><small>덱 전체</small><b>' + r.avg.toFixed(2) + '등</b><small>순방 ' + Math.round(r.top4 * 100) + '% · ' + r.games + '판</small></div>' : '') +
+              '<span class="chev">' + (open ? '▴' : '▾') + '</span>' +
             '</div>' +
             // 상징마다 누구에게 줬는지 (그 덱에서 그 상징을 든 챔피언, 많이 든 순)
             '<div class="em-per">' + r.per.map(p => emblemHolders(p, r, picked.length > 1)).join('') + '</div>' +
-            '</div>';
-        }).join('') + '</div>' : '<div class="hint">아직 기록이 없어요.</div>') + '</div>';
+            '</div>' + (open ? emDetailHtml(r.id, true) : '');
+        }).join('') + '</div>' : '<div class="hint">' + (picked.length > 1 ? '고른 상징을 모두 함께 넣은 판이 ' + EMBLEM_MIN + '판 이상인 덱이 아직 없어요. 함께 넣은 판은 이제부터 모아서, 게임이 쌓이면 보여 드릴게요.'
+            : allRows.length ? '이 상징을 ' + EMBLEM_MIN + '판 이상 쓴 덱이 아직 없어요. 게임이 더 모이면 보여 드릴게요.' : '아직 기록이 없어요.') + '</div>') + '</div>';
     } else {
       h += '<div class="state" style="margin-top:14px"><span>위에서 상징을 골라 주세요.</span></div>';
     }
     box.innerHTML = h;
-    // 누르면 고르기/빼기 (여러 개 가능)
+    // 누르면 고르기/빼기 (여러 개 가능). 상징이 바뀌면 덱 종류 필터는 전체로 되돌림
     box.querySelectorAll('[data-emblem]').forEach(b => b.addEventListener('click', () => {
       const id = b.dataset.emblem;
       emView.picks = emView.picks.includes(id) ? emView.picks.filter(x => x !== id) : emView.picks.concat(id);
+      emView.kind = 'all';
+      emView.open = new Set();
+      const y = window.scrollY;
+      renderEmblems();
+      window.scrollTo(0, y);
+    }));
+    // 덱을 누르면 상세 펼치기/접기 (챔피언 그림·링크·버튼을 누른 건 제외)
+    box.querySelectorAll('[data-deck]').forEach(el => {
+      const toggle = () => toggleEmDeck(el.dataset.deck, el);
+      el.addEventListener('click', e => { if (e.target.closest('[data-unit], a, button')) return; toggle(); });
+      el.addEventListener('keydown', e => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } });
+    });
+    // 덱 종류 필터: 누를 때 화면 위치가 움직이지 않게
+    box.querySelectorAll('[data-kind]').forEach(b => b.addEventListener('click', () => {
+      emView.kind = b.dataset.kind;
       const y = window.scrollY;
       renderEmblems();
       window.scrollTo(0, y);
     }));
     const clear = box.querySelector('.em-clear');
-    if (clear) clear.addEventListener('click', () => { emView.picks = []; const y = window.scrollY; renderEmblems(); window.scrollTo(0, y); });
+    if (clear) clear.addEventListener('click', () => { emView.picks = []; emView.kind = 'all'; emView.open = new Set(); const y = window.scrollY; renderEmblems(); window.scrollTo(0, y); });
+  }
+
+  // 상징 추천의 덱 상세 (덱 순위의 상세 줄과 같은 내용·같은 펼침 움직임)
+  function emDetailHtml(id, open) {
+    return '<div class="em-detail" data-for="' + esc(id) + '"><div class="dd-anim' + (open ? ' open' : '') + '"><div><div class="dd-inner">' +
+      (emView.details[id] ? deckDetail(emView.details[id]) : detailLoading) + '</div></div></div></div>';
+  }
+  async function toggleEmDeck(id, el) {
+    const v = emView;
+    const setOpen = on => { el.classList.toggle('open', on); const c = el.querySelector('.chev'); if (c) c.textContent = on ? '▴' : '▾'; };
+    if (v.open.has(id)) {
+      v.open.delete(id);
+      setOpen(false);
+      const d = el.nextElementSibling;
+      if (d && d.classList.contains('em-detail')) { d.querySelector('.dd-anim').classList.remove('open'); setTimeout(() => d.remove(), DETAIL_MS); }
+      return;
+    }
+    v.open.add(id);
+    setOpen(true);
+    if (!v.details[id]) {
+      el.classList.add('loading');
+      try {
+        [v.details[id]] = await Promise.all([
+          api('/api/deck?patch=' + encodeURIComponent(v.data.patch) + '&tiers=' + v.tiers + '&id=' + encodeURIComponent(id)),
+          loadChampInfo(),
+        ]);
+      } catch (e) {
+        v.details[id] = { error: true };
+      }
+      el.classList.remove('loading');
+      if (!v.open.has(id)) return;
+      if (!el.isConnected) {
+        $('sv-emblems').querySelectorAll('.em-detail').forEach(d => {
+          if (d.dataset.for === id) d.querySelector('.dd-inner').innerHTML = deckDetail(v.details[id]);
+        });
+        return;
+      }
+    }
+    const holder = document.createElement('div');
+    holder.innerHTML = emDetailHtml(id, false);
+    const row = holder.firstElementChild;
+    el.after(row);
+    const anim = row.querySelector('.dd-anim');
+    const finalHeight = row.querySelector('.dd-inner').offsetHeight;
+    anim.getBoundingClientRect();
+    anim.classList.add('open');
+    fitOnScreen(el, finalHeight);
   }
 
   /* ---------- 페이지 이동 시 호출 ---------- */

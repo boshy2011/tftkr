@@ -464,13 +464,27 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .em-per span { display: inline-flex; align-items: center; gap: 4px; }
 .em-per .em-ico { width: 18px; height: 18px; border-radius: 4px; }
 .em-per b { color: var(--ink); font-family: var(--mono); font-weight: 600; }
+/* 상징 추천: 덱 종류 필터 (전체·리롤·8렙·9렙) */
+.em-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 2px; }
+.em-kind { font: inherit; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--muted); cursor: pointer; }
+.em-kind small { font-family: var(--mono); font-size: 11px; font-weight: 400; }
+.em-kind.reroll { --sc: var(--t2); }
+.em-kind.l8 { --sc: var(--t4); }
+.em-kind.l9 { --sc: var(--t5); }
+.em-kind[aria-pressed="true"] { border-color: var(--sc, var(--ink)); color: var(--sc, var(--ink)); background: var(--panel); }
+.em-kind:disabled { opacity: 0.4; cursor: default; }
 .em-clear { align-self: flex-start; font: inherit; font-size: 13px; background: none; border: 0; color: var(--cool); cursor: pointer; padding: 2px 0; }
 .em-decks { display: flex; flex-direction: column; }
 .em-deck { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
 .em-rank { font-family: var(--mono); color: var(--muted); text-align: center; }
 .em-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .em-main .deck-comp { max-width: 470px; }
-.em-stats { display: flex; gap: 18px; }
+.em-deck { cursor: pointer; }
+.em-deck.open { background: var(--bg); }
+.em-deck .chev { align-self: center; color: var(--muted); font-size: 12px; }
+.em-deck.loading .chev { animation: chev-wait 0.6s ease-in-out infinite alternate; }
+.em-detail { border-top: 1px solid var(--line); }
+.em-stats { display: flex; gap: 18px; align-items: center; }
 .em-stats > div { display: grid; justify-items: end; }
 .em-stats small { font-size: 11px; color: var(--muted); }
 .em-stats b { font-family: var(--mono); font-size: 18px; }
@@ -590,14 +604,15 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 
 <header class="topbar">
   <div class="container">
-    <a class="logo" href="#home">TFT</a>
+    <a class="logo" href="/">TFT</a>
+    <!-- 메뉴는 주소가 다른 페이지로 이동 (새로 불러옴): /decks, /emblems … -->
     <nav class="menu" aria-label="메뉴">
-      <a href="#home" data-page="home">전적검색</a>
-      <a href="#decks" data-page="decks">덱 순위</a>
-      <a href="#champs" data-page="champs">챔피언 순위</a>
-      <a href="#items" data-page="items">아이템 순위</a>
-      <a href="#emblems" data-page="emblems">상징 추천</a>
-      <a href="#augs" data-page="augs">증강</a>
+      <a href="/" data-page="home">전적검색</a>
+      <a href="/decks" data-page="decks">덱 순위</a>
+      <a href="/champs" data-page="champs">챔피언 순위</a>
+      <a href="/items" data-page="items">아이템 순위</a>
+      <a href="/emblems" data-page="emblems">상징 추천</a>
+      <a href="/augs" data-page="augs">증강</a>
   </div>
 </header>
 
@@ -668,16 +683,19 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="app.js?v=20261102-64"></script>
+<script src="/app.js?v=20261102-73"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
 
   /* ---------- 페이지 이동 ---------- */
+  // 주소 경로로 페이지를 정함 (/decks, /emblems, /player/kr/…). 메뉴를 누르면 그 주소로 새로 불러옴
   const pages = ['home', 'player', 'decks', 'champs', 'items', 'emblems', 'augs'];
   function route() {
-    const raw = (location.hash || '').slice(1);
-    let name = raw.split('/')[0];
+    // 예전 #decks 식 주소로 들어오면 새 주소로 보냄
+    if (location.hash.length > 1) { location.replace('/' + location.hash.slice(1)); return; }
+    const raw = location.pathname.slice(1);
+    let name = raw.split('/')[0] || 'home';
     if (!pages.includes(name)) name = 'home';
     if (window.TFTApp) window.TFTApp.route(name, raw);
     pages.forEach(p => { $('page-' + p).hidden = p !== name; });
@@ -685,7 +703,6 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
     document.querySelectorAll('.menu a').forEach(a => a.classList.toggle('on', a.dataset.page === menuPage));
     window.scrollTo(0, 0);
   }
-  window.addEventListener('hashchange', route);
   route();
 })();
 </script>

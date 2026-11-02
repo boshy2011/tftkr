@@ -13,6 +13,8 @@ preview_urls = true
 directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
+# /decks, /emblems 같은 페이지 주소도 index.html을 보여 줌 (화면 쪽에서 주소를 보고 페이지를 고름)
+not_found_handling = "single-page-application"
 
 # 통계 DB는 Supabase Postgres: 연결 주소는 Cloudflare 비밀값 DATABASE_URL 로 넣음
 
