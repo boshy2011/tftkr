@@ -430,7 +430,8 @@
     // base: 덱에 그 시너지 챔피언이 몇 명 있는지 (시너지가 켜지기 전 1명도 셈) → 거기서 +1
     (bumps || []).forEach(b => {
       const t = list.find(x => traitName(x) === b.name);
-      const from = Math.max(t ? t.n : 0, b.base || 0);
+      // exact: 화면에 보이는 챔피언으로 센 수를 그대로 씀 (상징 추천)
+      const from = b.exact ? (b.base || 0) : Math.max(t ? t.n : 0, b.base || 0);
       if (t) { t.from = from; t.n = from + 1; t.style = styleFor(t.id, t.n, t.style); }
       else if (b.id) list.push({ id: b.id, n: from + 1, from, style: styleFor(b.id, from + 1, 0) });
     });
@@ -485,17 +486,25 @@
   }
   // 덱 순위 목록의 챔피언 그림: 마우스를 올리면 설명 카드, 럭스는 형태(요정 등)를 글자로 표시.
   // 리롤덱이면 3성으로 완성하는 챔피언 위에 ★★★ (stars3: 서버가 준 3성 챔피언과 3성 비율)
+  // 덱 그림에 실제로 보이는 챔피언 (덱 레벨만큼). 3성 챔피언과 상징 든 챔피언(must)은 밀리지 않게 먼저 자리를 잡음
+  function pickShown(sample, must, slots) {
+    const all = sample.concat([...must].filter(id => !sample.includes(id)));
+    const chosen = new Set(all.filter(id => must.has(id)).concat(all.filter(id => !must.has(id))).slice(0, slots || 10));
+    return all.filter(id => chosen.has(id));
+  }
+  // 상징 추천 덱 줄(r)에서 그림에 보이는 챔피언 — 시너지 칸의 "5 → 6"을 그림과 같게 세는 데 씀
+  function shownUnitIds(r) {
+    const must = new Set([...(/^r/.test(r.style || '') ? (r.stars3 || []).map(s => s.id) : []),
+      ...r.per.filter(p => p.x.holders && p.x.holders[0]).map(p => p.x.holders[0].unit)]);
+    return pickShown(r.sample, must, r.slots);
+  }
   function deckUnits(sample, traits, style, stars3, emblems, slots) {
     // 덱 판의 절반 이상에서 쓴 "핵심 상징"만, 주로 드는 챔피언(그 상징의 40% 이상, 또는 always) 그림 구석에 표시.
     // 절반 아래로 쓴 상징은 없어도 가는 덱이라 그림에는 붙이지 않음 (이름 아래 "(선택)" 표시만)
     const emOf = new Map((emblems || []).filter(e => e.always || (e.rate >= EMBLEM_CORE && e.holderRate >= 0.4)).map(e => [e.holder, e]));
     const star = /^r/.test(style || '') ? new Map((stars3 || []).map(s => [s.id, s.rate])) : new Map();
-    // 덱 레벨만큼만 (8렙 덱 8명, 9렙 덱 9명). 3성 챔피언과 상징 든 챔피언은 밀리지 않게 먼저 자리를 잡음
-    const max = slots || 10;
-    const must = new Set([...star.keys(), ...emOf.keys()]);
-    const all = sample.concat([...must].filter(id => !sample.includes(id)));
-    const chosen = new Set(all.filter(id => must.has(id)).concat(all.filter(id => !must.has(id))).slice(0, max));
-    const ids = all.filter(id => chosen.has(id));
+    // 덱 레벨만큼만 (8렙 덱 8명, 9렙 덱 9명)
+    const ids = pickShown(sample, new Set([...star.keys(), ...emOf.keys()]), slots);
     return '<div class="mini">' + ids.map(id => {
       const info = champ(id), variant = unitVariant(id, traits);
       const form = variant ? (champInfo[variant].traits || [])[0] : '';
@@ -1496,9 +1505,10 @@
           return { ...b,
             // 이 덱에 그 시너지가 보통 켜져 있는지 (40% 이상, 2명 이상)
             usual: !!(t && shownTrait(t) && t.n >= 2),
-            base: Math.max(t ? t.n : 0,
-              // 화면에 보여 주는 기물(덱 레벨만큼) 중 그 시너지 챔피언 수
-              r.sample.slice(0, r.slots).filter(id => ((champInfo[champKey(id)] || {}).traits || []).includes(b.name)).length) };
+            // 화면 그림에 보이는 챔피언 중 그 시너지 챔피언 수 (여기에 상징 +1).
+            // 게임 기록의 보통 인원 수(t.n)는 이미 상징을 든 판이 섞여 있어서 쓰면 상징을 두 번 세게 됨 (엄호대 6→7 문제)
+            base: shownUnitIds(r).filter(id => ((champInfo[champKey(id)] || {}).traits || []).includes(b.name)).length,
+            exact: true };
         });
       });
       const fits = r => picked.length > 1 || r.bumps.every(b => b.usual || r.n / Math.max(1, r.games) >= 0.06);
