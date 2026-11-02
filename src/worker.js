@@ -813,15 +813,16 @@ async function collectOnce(env, now) {
   // 6시간마다 오래된 기록 정리 (그 회차는 정리만)
   if (await cleanup(env, now)) return;
 
-  // 12시간마다 아이언~챌린저 플레이어 명단을 갱신 (그 회차는 명단만)
+  // 12시간마다 아이언~챌린저 플레이어 명단을 갱신 (그 회차는 명단만).
+  // 모으는 티어 수가 바뀌었으면(예: 다이아몬드 이상 → 전체) 기다리지 않고 바로 갱신
   const ladderAt = await getMeta(env, 'ladder_at');
-  if (!ladderAt || now - Number(ladderAt) > 12 * 3600e3) {
+  if (!ladderAt || now - Number(ladderAt) > 12 * 3600e3 || Number(await getMeta(env, 'ladder_tiers')) !== TIERS.length) {
     env.step = 'ladder';
     const count = await refreshLadder(env, r);
     env.step = 'ladder-done';
     const stmts = [setMeta(env, 'ladder_count', count)];
     // 명단을 하나도 못 받았으면 다음 회차에 다시 시도
-    if (count) stmts.push(setMeta(env, 'ladder_at', now));
+    if (count) stmts.push(setMeta(env, 'ladder_at', now), setMeta(env, 'ladder_tiers', TIERS.length));
     await env.DB.batch(stmts);
     return;
   }
