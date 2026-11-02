@@ -325,6 +325,10 @@ async function player(url, env) {
 // 아이언~챌린저 모든 티어를 모음 (한때 다이아몬드 이상만 모으고 에메랄드 이하 기록을 지웠던 적이 있어서,
 // 에메랄드 이하는 2026-11-02 오후부터 다시 쌓임)
 const TIERS = ['CHALLENGER', 'GRANDMASTER', 'MASTER', 'DIAMOND', 'EMERALD', 'PLATINUM', 'GOLD', 'SILVER', 'BRONZE', 'IRON'];
+// 수집 차례 (SQL ORDER BY): 챌린저·그마·마스터는 한 묶음(0), 다이아몬드 1, 에메랄드 2 … 아이언 7
+const TIER_ORDER = 'CASE tier ' + TIERS.map((t, i) => `WHEN '${t}' THEN ${Math.max(0, i - 2)}`).join(' ') + ' ELSE 9 END';
+// 이 시간 안에 확인한 플레이어는 "다 본" 것으로 쳐서 다음 티어로 넘어감 (마스터 이상 약 2,200명을 한 바퀴 도는 데 6시간쯤)
+const TIER_FRESH = 12 * 3600e3;
 
 // ?tiers=CHALLENGER,MASTER 처럼 여러 티어를 골라서 합쳐 볼 수 있음.
 // (예전 방식 ?tier=DIAMOND 는 "다이아몬드 이상"으로 처리)
@@ -827,8 +831,15 @@ async function collectOnce(env, now) {
     return;
   }
 
-  // 2분마다 티어를 돌아가며 그 티어 플레이어들의 게임을 가져옴
-  const tier = TIERS[Math.floor(now / 120000) % TIERS.length];
+  // 티어 차례: 마스터 이상(챌린저·그마·마스터)을 먼저 다 보고, 그다음 다이아몬드, 그 아래로 하나씩.
+  // "다 봤다" = 그 티어 플레이어를 모두 최근 TIER_FRESH 안에 확인함. 위 티어가 다시 오래되면 위부터 다시
+  const stale = await env.DB
+    .prepare(`SELECT puuid, tier FROM players WHERE checked < ? ORDER BY ${TIER_ORDER}, checked ASC LIMIT 1`)
+    .bind(now - TIER_FRESH).first();
+  // 모든 티어를 다 봤으면 가장 오래전에 본 사람부터 (위 티어 우선)
+  const first = stale || await env.DB.prepare(`SELECT puuid, tier FROM players ORDER BY ${TIER_ORDER}, checked ASC LIMIT 1`).first();
+  if (!first) return;
+  const tier = first.tier;
 
   const range = await collectRange(env);
   // 한 회차에 Riot 요청을 perRun번까지 씀 (키 한도: 2분에 100번, 나머지는 전적검색용).
