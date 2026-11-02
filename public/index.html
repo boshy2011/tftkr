@@ -476,6 +476,9 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .em-kind.l9 { --sc: var(--t5); }
 .em-kind[aria-pressed="true"] { border-color: var(--sc, var(--ink)); color: var(--sc, var(--ink)); background: var(--panel); }
 .em-kind:disabled { opacity: 0.4; cursor: default; }
+.em-aug { margin-top: 14px; align-items: center; }
+.em-aug .em-kind { --sc: var(--t3); }
+.em-aug-note { font-size: 12px; color: var(--muted); }
 .em-clear { align-self: flex-start; font: inherit; font-size: 13px; background: none; border: 0; color: var(--cool); cursor: pointer; padding: 2px 0; }
 .em-decks { display: flex; flex-direction: column; }
 .em-deck { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
@@ -686,7 +689,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261102-86"></script>
+<script src="/app.js?v=20261102-88"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);

@@ -512,17 +512,17 @@
     view[k] = { data: null, patch: '', sort: 'avg', q: '', cost: 0, cat: load('tft.itemcat', 'normal'), loading: false, open: new Set(), details: {} };
   });
 
-  // 랭크 티어 필터 (모든 순위 페이지가 같은 값을 씀). 체크한 티어들의 게임을 합쳐서 보여 줌.
-  // 서버가 다이아몬드 이상만 모아서 그 4개만 고를 수 있음
+  // 랭크 티어 필터 (모든 순위 페이지가 같은 값을 씀). 체크한 티어들의 게임을 합쳐서 보여 줌
   const TIER_OPTIONS = [
     ['CHALLENGER', '챌린저'], ['GRANDMASTER', '그랜드마스터'], ['MASTER', '마스터'], ['DIAMOND', '다이아몬드'],
+    ['EMERALD', '에메랄드'], ['PLATINUM', '플래티넘'], ['GOLD', '골드'], ['SILVER', '실버'], ['BRONZE', '브론즈'], ['IRON', '아이언'],
   ];
   const ALL_TIERS = TIER_OPTIONS.map(o => o[0]);
   const DEFAULT_TIERS = ['CHALLENGER', 'GRANDMASTER', 'MASTER', 'DIAMOND'];
   // 사이트를 열 때마다 다이아몬드 이상(챌린저~다이아몬드)이 체크된 상태로 시작
   let statTiers = DEFAULT_TIERS.slice();
   const tiersKey = () => statTiers.join(',');
-  const tierLabel = () => statTiers.length === ALL_TIERS.length ? '다이아몬드 이상'
+  const tierLabel = () => statTiers.length === ALL_TIERS.length ? '전체 티어'
     : statTiers.map(t => TIER_OPTIONS.find(o => o[0] === t)[1]).join('·');
   // 티어 고르기: 버튼을 누르면 아래로 목록이 열림 (낮은 티어부터, 티어 문장·이름·게임 수·체크 표시)
   // 랭크 문장: Community Dragon에서 가끔 안 불러와져서(에메랄드 등) 사이트 안 tiers 폴더에 넣어 둔 svg를 씀
@@ -531,7 +531,7 @@
   const tierName = t => TIER_OPTIONS.find(o => o[0] === t)[1];
   const tierButtonLabel = () => {
     const n = statTiers.length, last = statTiers[n - 1];
-    if (n === ALL_TIERS.length) return '다이아몬드 이상';
+    if (n === ALL_TIERS.length) return '전체 티어';
     if (n === 1) return tierName(last);
     // 챌린저부터 빈틈없이 골랐으면 "다이아몬드 이상"처럼 표시
     if (statTiers.every((t, i) => t === ALL_TIERS[i])) return tierName(last) + ' 이상';
@@ -670,7 +670,7 @@
   function renderStats(k) {
     const v = view[k], d = v.data, box = $('sv-' + k);
     if (!d.patch || !d.rows.length) {
-      box.innerHTML = '<div class="state"><b>' + tierLabel() + ' 게임을 아직 모으는 중이에요</b><span>서버가 1분마다 다이아몬드~챌린저 랭크 게임을 모아요. 조금 뒤에 다시 보거나 다른 티어를 골라 보세요.</span>' +
+      box.innerHTML = '<div class="state"><b>' + tierLabel() + ' 게임을 아직 모으는 중이에요</b><span>서버가 1분마다 아이언~챌린저 랭크 게임을 모아요. 조금 뒤에 다시 보거나 다른 티어를 골라 보세요.</span>' +
         tierSelect(k) + '</div>';
       bindTierSelect(k);
       return;
@@ -1200,7 +1200,8 @@
   // kind: 상징을 고른 뒤 보여 줄 덱 종류 (all 전체, reroll 리롤, l8 8렙, l9 9렙)
   // open/details: 펼쳐 둔 덱과 받아 둔 덱 상세 (덱 순위와 같은 /api/deck)
   // pins: 덱마다 고른 상징을 누구에게 주는지 (상세에서 그 챔피언 아이템 맨 앞에 상징을 넣음)
-  const emView = { data: null, tiers: '', picks: [], loading: false, kind: 'all', open: new Set(), details: {}, pins: {} };
+  // aug: 증강으로 받는 상징(…Augment)이 따로 있는 상징을 골랐을 때, 증강 쪽 기록을 볼지 (버튼은 하나, 목록 위에서 바꿈)
+  const emView = { data: null, tiers: '', picks: [], loading: false, kind: 'all', open: new Set(), details: {}, pins: {}, aug: false };
   const EM_KINDS = [['all', '전체'], ['reroll', '리롤'], ['l8', '8렙'], ['l9', '9렙']];
   const kindOf = style => !style ? '' : style[0] === 'r' ? 'reroll' : style === 'l9' ? 'l9' : 'l8';
 
@@ -1245,15 +1246,26 @@
     const box = $('sv-emblems'), d = emView.data;
     if (!d.emblems.length) { box.innerHTML = '<div class="state"><b>아직 상징 기록이 없어요</b><span>게임이 더 모이면 보여 드릴게요.</span></div>'; return; }
     const name = emblemName;
+    // 증강으로 받는 같은 이름 상징: "X" ↔ "XAugment". 버튼은 X 하나만 두고, 증강 쪽은 목록 위에서 골라 봄
+    const has = id => d.emblems.some(e => e.id === id);
+    const baseOf = id => String(id).replace(/Augment$/, '');
+    const augOf = id => d.emblems.find(e => e.id === id + 'Augment') || null;
+    const effId = id => (emView.aug && augOf(id) ? id + 'Augment' : id);
     let h = '<div class="panel"><div class="sv-info" style="margin:0">패치 ' + esc(d.patch) + ' · ' + tierLabel() + ' 기준 · 상징을 여러 개 골라도 돼요</div>' +
-      '<div class="em-grid">' + d.emblems.map(e => {
-        const it = item(e.id), on = emView.picks.includes(e.id);
+      '<div class="em-grid">' + d.emblems.filter(e => !(isAugEmblem(e.id) && has(baseOf(e.id)))).map(e => {
+        const it = item(e.id), on = emView.picks.includes(e.id), aug = augOf(e.id);
         return '<button type="button" class="em-btn" data-emblem="' + esc(e.id) + '" aria-pressed="' + on + '">' +
-          img(it.img, 'em-ico', it.name) + '<span>' + esc(name(e.id)) + '</span><small>' + (on ? '✓' : e.uses + '회') + '</small></button>';
+          img(it.img, 'em-ico', it.name) + '<span>' + esc(name(e.id)) + '</span><small>' + (on ? '✓' : e.uses + (aug ? aug.uses : 0) + '회') + '</small></button>';
       }).join('') + '</div>' +
       (emView.picks.length > 1 ? '<button type="button" class="em-clear">선택 지우기</button>' : '') + '</div>';
 
-    const picked = emView.picks.map(id => d.emblems.find(e => e.id === id)).filter(Boolean);
+    const picked = emView.picks.map(id => d.emblems.find(e => e.id === effId(id))).filter(Boolean);
+    // 고른 상징 중 증강 상징이 따로 있는 것 → 목록 위 "증강 없음 / 증강 있음" 버튼
+    const augPick = emView.picks.map(id => d.emblems.find(e => e.id === id)).find(e => e && augOf(e.id));
+    const augBar = !augPick ? '' : '<div class="em-kinds em-aug" role="group" aria-label="증강 유무">' +
+      [[false, '증강 없음', augPick.uses], [true, '증강 있음', augOf(augPick.id).uses]].map(([on, label, uses]) =>
+        '<button type="button" class="em-kind" data-aug="' + (on ? 1 : 0) + '" aria-pressed="' + (emView.aug === on) + '">' + label + '<small>' + uses + '회</small></button>').join('') +
+      '<span class="em-aug-note">' + esc(name(augPick.id)) + ' 상징은 증강으로 받은 것과 아닌 것의 기록이 달라요</span></div>';
     if (picked.length) {
       // 상징 1개: 그 상징을 든 판 기준. 2개 이상: 고른 상징을 한 보드에 "모두 함께" 넣은 판만 셈
       // (상징마다 따로 센 기록을 더하지 않음 → 등수·판수가 실제로 같이 넣었을 때 성적)
@@ -1343,7 +1355,7 @@
       h += '<div class="panel" style="margin-top:14px"><div class="em-head"><span class="em-icons">' +
         picked.map(e => { const it = item(e.id); return img(it.img, 'em-ico big', it.name); }).join('') + '</span>' +
         '<div><h2>' + esc(title) + '</h2><div class="hint">' + hint + ' 덱마다 상징을 누구에게 줬는지(비율 · 그때 평균 등수)도 나와요.</div></div></div>' +
-        (rows.length ? kindBar : '') +
+        augBar + (rows.length ? kindBar : '') +
         (shown.length ? '<div class="em-decks">' + shown.slice(0, 20).map((r, i) => {
           const t = trait(r.traitId), c = r.carryId && r.carryId !== '-' ? champ(r.carryId) : null;
           const cls = r.avgWith <= 4 ? 'good' : r.avgWith >= 4.7 ? 'bad' : '';
@@ -1378,6 +1390,7 @@
       const id = b.dataset.emblem;
       emView.picks = emView.picks.includes(id) ? emView.picks.filter(x => x !== id) : emView.picks.concat(id);
       emView.kind = 'all';
+      emView.aug = false;
       emView.open = new Set();
       const y = window.scrollY;
       renderEmblems();
@@ -1396,8 +1409,17 @@
       renderEmblems();
       window.scrollTo(0, y);
     }));
+    // 증강 없음/있음: 바꾸면 덱 종류 필터는 전체로
+    box.querySelectorAll('[data-aug]').forEach(b => b.addEventListener('click', () => {
+      emView.aug = b.dataset.aug === '1';
+      emView.kind = 'all';
+      emView.open = new Set();
+      const y = window.scrollY;
+      renderEmblems();
+      window.scrollTo(0, y);
+    }));
     const clear = box.querySelector('.em-clear');
-    if (clear) clear.addEventListener('click', () => { emView.picks = []; emView.kind = 'all'; emView.open = new Set(); const y = window.scrollY; renderEmblems(); window.scrollTo(0, y); });
+    if (clear) clear.addEventListener('click', () => { emView.picks = []; emView.kind = 'all'; emView.aug = false; emView.open = new Set(); const y = window.scrollY; renderEmblems(); window.scrollTo(0, y); });
   }
 
   // 상징 추천의 덱 상세 (덱 순위의 상세 줄과 같은 내용·같은 펼침 움직임)
