@@ -385,7 +385,7 @@ const SAME_DECK = 0.65;  // 두 덱의 핵심 챔피언이 65% 이상 겹치면 
 const MIN_SHARE = 0.007; // 전체 보드(게임 수 × 8)의 0.7%보다 적게 나온 덱은 목록에서 뺌 (25개 안팎)
 const STAR3_RATE = 0.5;  // 덱 판의 절반 이상에서 3성이면 "3성 챔피언"
 const EMBLEM_RATE = 0.25; // 덱 판의 25% 이상에서 쓴 상징이면 "상징 덱"으로 표시
-const TRAIT_RATE = 0.4;   // 덱 판의 40% 이상에서 켜진 시너지를 "보통 시너지"로 (처음 본 보드 하나 대신)
+const TRAIT_RATE = 0.2;   // 덱 판의 20% 이상에서 켜진 시너지까지 보냄 (화면은 40% 이상만 보여 주고, 상징 추천은 20% 이상을 계산에 씀)
 const TRAIT_MIN_GAMES = 10; // 시너지 집계가 이만큼 쌓이기 전에는 처음 본 보드의 시너지를 씀
 const DECK_SUM_COLS = ['games', 'place_sum', 'top4', 'wins', ...['lv7', 'lv8', 'lv9', 'lv10', 's1', 's2', 's3']];
 
@@ -424,7 +424,7 @@ async function deckGroups(env, patch, tiers, matches) {
       groupOf.set(r.id, g);
     }
   }
-  // 묶은 덱마다 시너지별: 켜진 판 수와 인원 수별 판 수 → 보통 시너지(40% 이상 켜짐, 가장 흔한 인원 수)
+  // 묶은 덱마다 시너지별: 켜진 판 수와 인원 수별 판 수 → 보통 시너지(20% 이상 켜짐, 가장 흔한 인원 수, rate = 켜진 비율)
   const traitRows = top.length ? (await env.DB
     .prepare(`SELECT deck, trait, n, MAX(style) AS style, SUM(games) AS games FROM t_deck_traits
       WHERE patch = ? AND tier IN (${inList(tiers)}) AND deck IN (${inList(top.map(r => r.id))}) GROUP BY deck, trait, n`)
