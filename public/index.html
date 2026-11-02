@@ -433,8 +433,11 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 @media (max-width: 640px) {
   .deck-comp { width: auto; }
 }
-.tchip.bumped { box-shadow: 0 0 0 2px var(--tb); }
-.tchip.bumped s { color: var(--muted); font-weight: 400; margin-right: 3px; }
+/* 상징으로 올라가는 시너지: 금색 테두리 + 옅은 금색 바탕 (바깥 그림자를 쓰면 옆 칩과 겹쳐 보였음), "1→2"로 표시 */
+.tchip.bumped { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.tchip.bumped b { color: var(--ink); }
+.tchip.bumped .from { color: var(--muted); font-weight: 400; }
+.tchip.bumped .from::after { content: '→'; margin: 0 1px; }
 .tchip.eclipse { --tb: #d9a441; background: linear-gradient(90deg, #f6d27a33, #8ab4ff33); font-weight: 700; }
 .tchip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 1px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); box-shadow: inset 3px 0 0 var(--tb); font-family: var(--body); font-size: 12px; white-space: nowrap; }
 .tchip .trait { width: 20px; height: 20px; border-radius: 999px; }
@@ -954,7 +957,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261102-238"></script>
+<script src="/app.js?v=20261102-239"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);

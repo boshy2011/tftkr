@@ -545,7 +545,7 @@
     let h = list.slice(0, max).map(t =>
       '<span class="tchip' + (t.from != null ? ' bumped' : t.n === 1 ? ' u1' : '') + (t.main ? ' main' : '') + '" style="--tb:' + (STYLE_BG[t.style] || 'var(--line)') + '"' +
       ' title="' + esc(trait(t.id).name) + ' ' + t.n + (t.from != null ? ' (상징을 넣으면 ' + t.from + ' → ' + t.n + ')' : '') + '">' + traitIcon(t) +
-      '<span>' + esc(trait(t.id).name) + '</span><b>' + (t.from != null ? '<s>' + t.from + '</s>' : '') + t.n + '</b></span>').join('');
+      '<span>' + esc(trait(t.id).name) + '</span><b>' + (t.from != null ? '<span class="from">' + t.from + '</span>' : '') + t.n + '</b></span>').join('');
     // 햇빛 3 + 달빛 3 이상이면 일월식
     const n = name => (list.find(t => traitName(t) === name) || {}).n || 0;
     if (recEclipse || (n('햇빛') >= 3 && n('달빛') >= 3)) h += '<span class="tchip eclipse" title="햇빛 3 · 달빛 3 이상">일월식</span>';
