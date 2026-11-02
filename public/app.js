@@ -424,7 +424,7 @@
   // 집계된 시너지(rate 있음)는 40% 이상 켜진 것만 보여 줌 (상징으로 올라간 것은 항상)
   const TRAIT_SHOW = 0.4;
   const shownTrait = t => t.from != null || t.rate == null || t.rate >= TRAIT_SHOW;
-  function traitChips(traits, max, bumps) {
+  function traitChips(traits, max, bumps, lead) {
     let list = sortTraits(traits || []).map(t => ({ ...t }));
     // base: 덱에 그 시너지 챔피언이 몇 명 있는지 (시너지가 켜지기 전 1명도 셈) → 거기서 +1
     (bumps || []).forEach(b => {
@@ -436,17 +436,59 @@
     });
     // 목록에는 고유 시너지(1명)는 빼고 보여 줌 (상징으로 생긴 1명은 보여 줌)
     list = sortTraits(list).filter(t => (t.n > 1 || t.from != null) && shownTrait(t));
-    if (!list.length) return '';
+    if (!list.length) return lead ? '<div class="tchips">' + lead + '</div>' : '';
     // 아이콘 + 이름 + 인원 수를 단계 색 테두리의 알약 모양으로
     let h = list.slice(0, max).map(t =>
       '<span class="tchip' + (t.from != null ? ' bumped' : '') + '" style="--tb:' + (STYLE_BG[t.style] || 'var(--line)') + '"' +
-      (t.from != null ? ' title="상징을 넣으면 ' + t.from + ' → ' + t.n + '"' : '') + '>' + traitIcon(t) +
+      ' title="' + esc(trait(t.id).name) + ' ' + t.n + (t.from != null ? ' (상징을 넣으면 ' + t.from + ' → ' + t.n + ')' : '') + '">' + traitIcon(t) +
       '<span>' + esc(trait(t.id).name) + '</span><b>' + (t.from != null ? '<s>' + t.from + '</s>' : '') + t.n + '</b></span>').join('');
     // 햇빛 3 + 달빛 3 이상이면 일월식
     const n = name => (list.find(t => traitName(t) === name) || {}).n || 0;
     if (n('햇빛') >= 3 && n('달빛') >= 3) h += '<span class="tchip eclipse" title="햇빛 3 · 달빛 3 이상">일월식</span>';
-    return '<div class="tchips">' + h + '</div>';
+    return '<div class="tchips">' + (lead || '') + h + '</div>';
   }
+
+  // 덱 칸 시너지 줄: 스크롤 없이 한 줄로. 칸 폭을 넘는 덱만 시너지 이름을 빼고 아이콘+숫자로 줄임
+  // (이름은 마우스를 올리면 보임). 그래도 넘치면 그 덱만 두 줄로
+  function fitTraitChips(root) {
+    (root || document).querySelectorAll('.deck-comp .tchips').forEach(box => {
+      fitOne(box);
+      if (chipRO && !box.dataset.watched) { box.dataset.watched = 1; chipRO.observe(box.parentElement); }
+    });
+  }
+  function fitOne(box) {
+      // 덱 순위: 시너지는 항상 한 줄. 칸을 넘으면 오른쪽 통계 숫자 아래 빈 공간까지 이어서 보여 줌 (CSS overflow: visible).
+      // 줄 오른쪽 끝까지도 넘칠 때만 칩 사이 간격을 줄임 (글자 크기는 그대로)
+      if (box.closest('#sv-decks') && window.matchMedia('(min-width: 641px)').matches) {
+        box.classList.remove('tight', 'xtight', 'compact', 'wrap2');
+        const row = box.closest('tr'), last = box.lastElementChild;
+        if (row && last && last.getBoundingClientRect().right > row.getBoundingClientRect().right - 8) box.classList.add('tight');
+        return;
+      }
+      box.classList.remove('tight', 'xtight', 'compact', 'wrap2');
+      box.querySelectorAll('.tchip.ico').forEach(c => c.classList.remove('ico'));
+      const fits = () => box.scrollWidth <= box.clientWidth + 1;
+      if (fits()) return;
+      // 살짝 넘치면 칩 사이 간격·여백만 줄임 (글자 크기는 그대로)
+      box.classList.add('tight');
+      if (fits()) return;
+      // 그래도 넘치면 이름은 그대로 두고 그 덱만 두 줄로 (아이콘+숫자로 줄이지 않음)
+      box.classList.remove('tight', 'xtight');
+      box.classList.add('wrap2');
+  }
+  let fitTimer = null;
+  const refit = () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => fitTraitChips(), 120); };
+  window.addEventListener('resize', refit);
+  // 글꼴이 다 불러와지기 전에 재면 글자가 넓게 잡혀서, 공간이 있는데도 아이콘+숫자로 줄어들었음 → 글꼴을 불러온 뒤 다시
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
+  // 표 폭이 바뀌면(옆 칸 내용이 늦게 그려지는 등) 다시
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(refit);
+    ['sv-decks', 'sv-emblems'].forEach(id => { const el = document.getElementById(id); if (el) ro.observe(el); });
+  }
+  // 덱 칸마다 폭이 바뀌면(표의 다른 칸이 늦게 그려져 폭이 달라지는 등) 그 덱만 다시 맞춤
+  const chipRO = window.ResizeObserver ? new ResizeObserver(entries => entries.forEach(e => { const b = e.target.querySelector(':scope > .tchips'); if (b) fitOne(b); })) : null;
+
   // 시너지 인원 수에 맞는 단계 색: 다른 덱에서 같은 시너지·인원이 나온 기록에서 찾고, 없으면 원래 색
   const styleSeen = new Map();
   function noteStyles(rows) {
@@ -523,16 +565,19 @@
   // 덱 이름 아래: 이 덱에서 자주 쓴 상징 (상징 · 쓴 판 비율 · 주로 든 챔피언)
   // 절반 이상 쓴 상징은 "핵심", 그 아래(25~50%)는 "선택": 없어도 가는 덱이라 흐리게 표시
   const EMBLEM_CORE = 0.5;
+  // 덱 칸에서는 시너지 줄 맨 앞에 붙임 (한 줄로 고정해도 상징은 항상 먼저 보이게, 이름 아래 빈 자리 없이)
   function emblemTags(emblems) {
     if (!emblems || !emblems.length) return '';
-    return '<div class="em-tags">' + emblems.map(e => {
+    return emblems.map(e => {
       const x = item(e.id), who = e.holderRate >= 0.4 ? champ(e.holder).name : '';
       const label = emblemName(e.id) + ' 상징', core = e.always || e.rate >= EMBLEM_CORE, p = Math.round(e.rate * 100);
       const tip = core ? '이 덱 판의 ' + p + '%에서 ' + esc(label) + '을(를) 썼어요' + (who ? ' · 주로 ' + esc(who) : '')
         : esc(label) + '은(는) 있으면 넣는 선택 상징이에요 (이 덱 판의 ' + p + '%) · 없어도 가는 덱';
       return '<span class="em-tag' + (core ? '' : ' opt') + '" title="' + tip + '">' +
-        img(x.img, '', label) + '<span>' + esc(label) + ' ' + p + '%' + (core ? (who ? ' · ' + esc(who) : '') : ' · 선택') + '</span></span>';
-    }).join('') + '</div>';
+        // 꼬리(· 누구 / · 선택)는 휴대폰에서 숨김 (시너지 줄 한 줄에 시너지가 더 보이게)
+        // 칸이 좁아서 글자는 "기원자 63% · 아리"처럼 (상징 아이콘이 앞에 있어서 "상징"은 뺌, 마우스를 올리면 전체 설명)
+        img(x.img, '', label) + '<span>' + esc(emblemName(e.id)) + ' ' + p + '%<i class="em-who">' + (core ? (who ? ' · ' + esc(who) : '') : ' · 선택') + '</i></span></span>';
+    }).join('');
   }
   function matchCard(m, puuid, i, region) {
     const me = m.players.find(p => p.puuid === puuid);
@@ -566,7 +611,7 @@
   // 아니면 9렙 덱 = 핵심 챔피언에 5코스트가 2명 이상이거나(5코스트를 여럿 찾으려면 9렙이 필요)
   // 최종 레벨이 9 이상인 판이 70% 이상. 그 밖에는 8렙 덱 (4코스트 캐리 덱은 이기면 9렙까지 가서
   // 최종 레벨만 보면 9렙으로 잘못 잡혔음). 7렙에서 끝나는 판이 절반 이상이면 7렙
-  const STYLE_LABEL = { r1: '1코 리롤', r2: '2코 리롤', r3: '3코 리롤', l7: '7렙', l8: '8렙', l9: '9렙' };
+  const STYLE_LABEL = { r1: '1코 리롤', r2: '2코 리롤', r3: '3코 리롤', l7: '7렙', l8: '8렙 운영', l9: '9렙 밸류' };
   // 화면에 보여 줄 기물 수: 7렙 7명, 8렙 8명, 9렙 9명. 리롤덱은 가장 많이 끝난 레벨(7~9)만큼
   function deckSlots(style, r) {
     if (style === 'l7') return 7;
@@ -751,7 +796,7 @@
     set('평균 등수', '<b>' + (d.place_sum / d.games).toFixed(2) + '</b>');
     set('순방률', pct(d.top4));
     set('1등률', pct(d.wins));
-    set('게임 수', d.games.toLocaleString() + ' <span class="chev">▴</span>');
+    set('게임 수', d.games.toLocaleString());
   }
 
   // 형태가 여러 개인 챔피언(럭스): 게임 기록에 거의 기본 럭스로 오는데, 가끔 "달빛 럭스"처럼 형태 이름으로 따로 와서
@@ -864,7 +909,8 @@
       if (k === 'decks') {
         nameCell = '<div class="nm">' + traitIcon({ id: r.id.split('|')[0], style: 4, n: '' }) +
           (r.carry ? img(r.carry.img, '', r.carry.name, '--cc:' + COST_VAR(r.carry.cost)) : '') +
-          '<b>' + esc(r.trait.name) + (r.carry ? '<small>' + esc(r.carry.name) + ' 캐리</small>' : '') + '</b></div>' + emblemTags(r.emblems);
+          '<b>' + esc(r.trait.name) + (r.carry ? '<small>' + esc(r.carry.name) + ' 캐리</small>' : '') + '</b></div>' +
+          '<div class="em-tags">' + emblemTags((r.emblems || []).slice(0, 1)) + '</div>'; // 칸이 좁아서 가장 많이 쓴 상징 하나만
       } else {
         nameCell = '<div class="nm">' + img(r.img, '', r.name, r.cost ? '--cc:' + COST_VAR(r.cost) : '') + '<b>' + esc(r.name) + '</b></div>';
       }
@@ -876,14 +922,15 @@
         (k === 'decks' ? '<td class="l c-type">' + (r.style ? '<span class="style-tag ' + r.style + '">' + STYLE_LABEL[r.style] + '</span>' : '<span class="style-wait">집계 중</span>') + '</td>' : '') +
         '<td class="l c-name">' + nameCell + '</td>' +
         // 구성(챔피언) 아래 줄에 켜진 시너지
-        (k === 'decks' ? '<td class="l c-comp"><div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3, r.emblems, r.slots) + traitChips(r.traits, 8) + '</div></td>' : '') +
+        (k === 'decks' ? '<td class="l c-comp"><div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3, r.emblems, r.slots) + traitChips(r.traits, 30) + '</div></td>' : '') +
         // 휴대폰에서는 표 대신 카드로 보여서, 숫자 칸마다 이름(data-label)을 붙여 둠
         '<td class="c-stat ' + avgCls + '" data-label="평균 등수"><b>' + r.avg.toFixed(2) + '</b></td><td class="c-stat" data-label="순방률">' + pct(r.top4) + '</td><td class="c-stat" data-label="1등률">' + pct(r.win) + '</td>' +
         (k === 'champs' ? '<td class="c-stat" data-label="3성률">' + pct(r.three) + '</td>' : '') +
-        '<td class="c-stat" data-label="게임 수">' + r.games.toLocaleString() + (k === 'decks' ? ' <span class="chev">' + (open ? '▴' : '▾') + '</span>' : '') + '</td></tr>';
+        '<td class="c-stat" data-label="게임 수">' + r.games.toLocaleString() + '</td></tr>'; // 펼치기 화살표는 뺌 (덱 줄을 누르면 펼쳐짐)
       if (open) h += detailRowHtml(v, r.id, true);
     });
     box.innerHTML = h + '</tbody></table>';
+    fitTraitChips(box);
 
     box.querySelectorAll('[data-sort]').forEach(b => b.addEventListener('click', () => { v.sort = b.dataset.sort; renderTable(k); }));
     box.querySelectorAll('[data-deck]').forEach(tr => {
@@ -935,6 +982,10 @@
 
     // 내용을 먼저 받아 두고 펼쳐야, 펼치는 움직임과 화면 내리기가 한 번에 끝남 (중간에 한 번 더 움직이지 않음)
     if (!v.details[id]) {
+      // 받는 중에 닫았다 다시 열면 요청을 또 하지 않음 (예전엔 두 요청이 끝날 때마다 상세가 하나씩, 2개가 생겼음)
+      v.pending = v.pending || new Set();
+      if (v.pending.has(id)) return;
+      v.pending.add(id);
       tr.classList.add('loading');
       try {
         // 배치 추정에 챔피언 사거리가 필요해서 챔피언 데이터도 같이 기다림
@@ -945,6 +996,7 @@
       } catch (e) {
         v.details[id] = { error: true };
       }
+      v.pending.delete(id);
       tr.classList.remove('loading');
       syncRowFromDetail(v, id, tr);
       if (!v.open.has(id)) return;
@@ -957,6 +1009,8 @@
       }
     }
 
+    // 같은 덱의 상세 줄이 이미 있으면(닫히는 중인 것 포함) 지우고 하나만
+    $('sv-' + k).querySelectorAll('tr.deck-detail').forEach(d => { if (d.dataset.for === id) d.remove(); });
     const holder = document.createElement('tbody');
     holder.innerHTML = detailRowHtml(v, id, false);
     const row = holder.firstElementChild;
@@ -1347,6 +1401,56 @@
     $('aug-list').innerHTML = h || '<div class="hint" style="text-align:center;padding:24px">조건에 맞는 증강이 없어요.</div>';
   }
 
+  /* ---------- 수호령 도감 (세트 18) ---------- */
+  // 수호령도 Riot 게임 기록에 남지 않아서 성적 대신 목록과 설명만. 같은 이름은 일반 / 강화 / 프리즘 판을 한 칸에 모음.
+  // 목록은 tools/build-wisps.mjs 로 만든 wisps.json
+  const wispView = { data: null, q: '', only: 'all' };
+  async function showWisps() {
+    const box = $('sv-wisps');
+    if (!wispView.data) {
+      box.innerHTML = '<div class="state"><span>수호령 목록을 불러오는 중…</span></div>';
+      try {
+        wispView.data = await fetch((API || '') + '/wisps.json').then(r => r.json());
+      } catch (e) {
+        box.innerHTML = errorBox('offline');
+        return;
+      }
+    }
+    const d = wispView.data;
+    box.innerHTML = '<div class="panel">' +
+      '<div class="sv-bar">' +
+        '<input type="search" id="wisp-q" placeholder="수호령 이름이나 설명 검색" value="' + esc(wispView.q) + '">' +
+        '<span class="sv-info">세트 ' + d.set + ' 수호령 ' + d.wisps.length + '종</span>' +
+      '</div>' +
+      '<div class="cost-filter sv-filters">' + [['all', '전체'], ['prismatic', '프리즘판 있는 것']].map(t =>
+        '<button type="button" data-wonly="' + t[0] + '" aria-pressed="' + (wispView.only === t[0]) + '">' + t[1] + '</button>').join('') + '</div>' +
+      '<div id="wisp-list"></div>' +
+      '<div class="hint">수호령은 Riot 게임 기록에 남지 않아서 수호령별 평균 등수는 알 수 없어요. 설명의 숫자는 게임 데이터 기준이에요.</div>' +
+      '</div>';
+    renderWispList();
+    $('wisp-q').addEventListener('input', e => { wispView.q = e.target.value; renderWispList(); });
+    box.querySelectorAll('[data-wonly]').forEach(b => b.addEventListener('click', () => {
+      wispView.only = b.dataset.wonly;
+      box.querySelectorAll('[data-wonly]').forEach(x => x.setAttribute('aria-pressed', x === b));
+      renderWispList();
+    }));
+  }
+  function renderWispList() {
+    const q = wispView.q.trim().toLowerCase();
+    const text = w => [w.name, (w.base || {}).desc, (w.upgrade || {}).desc, (w.prismatic || {}).desc].join(' ').toLowerCase();
+    const list = wispView.data.wisps.filter(w => (wispView.only === 'all' || w.prismatic) && (!q || text(w).includes(q)));
+    // 강화판 설명이 일반판과 같으면 따로 적지 않음
+    const line = (label, cls, v, prev) => v && v.desc && v.desc !== (prev || {}).desc
+      ? '<p class="wisp-v ' + cls + '"><span>' + label + '</span>' + esc(v.desc).replace(/\n/g, '<br>') + '</p>' : '';
+    $('wisp-list').innerHTML = list.length ? '<div class="aug-grid">' + list.map(w =>
+      '<div class="aug wisp' + (w.prismatic ? ' has-p' : '') + '">' + img(w.icon, 'aug-ico', w.name) +
+        '<div><b>' + esc(w.name) + '</b>' +
+        (w.base ? '<p>' + esc(w.base.desc).replace(/\n/g, '<br>') + '</p>' : '') +
+        line('강화', 'up', w.upgrade, w.base) + line('프리즘', 'pr', w.prismatic, w.upgrade || w.base) +
+        '</div></div>').join('') + '</div>'
+      : '<div class="hint" style="text-align:center;padding:24px">조건에 맞는 수호령이 없어요.</div>';
+  }
+
   /* ---------- 상징 추천 ---------- */
   // 상징을 고르면 그 상징을 실제로 든 덱을 "상징을 넣은 판수"가 많은 순으로 보여 줌.
   // 상징을 든 판이 이보다 적은 덱은 숫자가 흔들려서 목록에서 뺌
@@ -1359,7 +1463,7 @@
   // pins: 덱마다 고른 상징을 누구에게 주는지 (상세에서 그 챔피언 아이템 맨 앞에 상징을 넣음)
   // aug: 증강으로 받는 상징(…Augment)이 따로 있는 상징을 골랐을 때, 증강 쪽 기록을 볼지 (버튼은 하나, 목록 위에서 바꿈)
   const emView = { data: null, tiers: '', picks: [], loading: false, kind: 'all', open: new Set(), details: {}, pins: {}, aug: false };
-  const EM_KINDS = [['all', '전체'], ['reroll', '리롤'], ['l8', '8렙'], ['l9', '9렙']];
+  const EM_KINDS = [['all', '전체'], ['reroll', '리롤'], ['l8', '8렙 운영'], ['l9', '9렙 밸류']];
   const kindOf = style => !style ? '' : style[0] === 'r' ? 'reroll' : style === 'l9' ? 'l9' : 'l8';
 
   async function showEmblems() {
@@ -1538,7 +1642,7 @@
               // 고른 상징마다 가장 많이 든 챔피언 그림에 상징을 붙여서, 누구에게 주는지 한눈에 보이게
               (r.sample.length ? '<div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3,
                 r.per.filter(p => p.x.holders && p.x.holders[0]).map(p => ({ id: p.e.id, holder: p.x.holders[0].unit, holderRate: p.x.holders[0].n / p.x.n, always: true, build: emblemBuild(r, p.x.holders[0].unit, r.per) })), r.slots) +
-                traitChips(r.traits, 8, r.bumps) + '</div>' : '') +
+                traitChips(r.traits, 30, r.bumps) + '</div>' : '') +
             '</div>' +
             '<div class="em-stats">' +
               '<div><small>상징 넣었을 때</small><b class="' + cls + '">' + r.avgWith.toFixed(2) + '등</b><small>' + r.n + '판' + '</small></div>' +
@@ -1554,6 +1658,7 @@
       h += '<div class="state" style="margin-top:14px"><span>위에서 상징을 골라 주세요.</span></div>';
     }
     box.innerHTML = h;
+    fitTraitChips(box);
     // 누르면 고르기/빼기 (여러 개 가능). 상징이 바뀌면 덱 종류 필터는 전체로 되돌림
     box.querySelectorAll('[data-emblem]').forEach(b => b.addEventListener('click', () => {
       const id = b.dataset.emblem;
@@ -1611,6 +1716,10 @@
     v.open.add(id);
     setOpen(true);
     if (!v.details[id]) {
+      // 받는 중에 닫았다 다시 열면 요청을 또 하지 않음 (상세가 2개 생기지 않게)
+      v.pending = v.pending || new Set();
+      if (v.pending.has(id)) return;
+      v.pending.add(id);
       el.classList.add('loading');
       try {
         [v.details[id]] = await Promise.all([
@@ -1620,6 +1729,7 @@
       } catch (e) {
         v.details[id] = { error: true };
       }
+      v.pending.delete(id);
       el.classList.remove('loading');
       if (!v.open.has(id)) return;
       if (!el.isConnected) {
@@ -1629,6 +1739,8 @@
         return;
       }
     }
+    // 같은 덱의 상세가 이미 있으면(닫히는 중인 것 포함) 지우고 하나만
+    $('sv-emblems').querySelectorAll('.em-detail').forEach(d => { if (d.dataset.for === id) d.remove(); });
     const holder = document.createElement('div');
     holder.innerHTML = emDetailHtml(id, false);
     const row = holder.firstElementChild;
@@ -1748,10 +1860,11 @@
       const best = pairInfo.list.filter(p => p.unit === unitId && p.item === itemId && p.n >= PAIR_MIN)
         .map(p => ({ ...p, avg: p.place_sum / p.n })).sort(byAvg).slice(0, 3);
       if (!best.length) return '<div class="ar-pairs"><span class="ar-pairs-h">같이 들면 좋은 아이템</span><small>기록을 모으는 중이에요</small></div>';
-      return '<div class="ar-pairs"><span class="ar-pairs-h">같이 들면 좋은 아이템</span>' + best.map(p => {
+      // 제목은 위에 작게, 아이템 3개는 아래 한 줄로 나란히
+      return '<div class="ar-pairs"><span class="ar-pairs-h">같이 들면 좋은 아이템</span><div class="ar-pair-list">' + best.map(p => {
         const o = item(p.other);
         return '<span class="ar-pair">' + img(o.img, 'ar-pair-ico', o.name) + '<span>' + esc(o.name) + '</span><small class="' + cls(p.avg) + '">' + p.avg.toFixed(2) + '등</small><small>' + p.n + '판</small></span>';
-      }).join('') + '</div>';
+      }).join('') + '</div></div>';
     };
     if (champMode && pick && units[pick]) {
       const u = units[pick], info = champ(pick), base = u.place_sum / u.games;
@@ -1807,6 +1920,8 @@
         showPlayer(region, idText);
       } else if (name === 'augs') {
         showAugments();
+      } else if (name === 'wisps') {
+        showWisps();
       } else if (name === 'emblems') {
         showEmblems();
       } else if (AR_KINDS[name]) {

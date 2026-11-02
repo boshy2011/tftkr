@@ -51,7 +51,8 @@ html, body { margin: 0; }
 body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15px; line-height: 1.55; min-height: 100vh; display: flex; flex-direction: column; }
 [hidden] { display: none !important; }
 a { color: inherit; }
-.container { width: 100%; max-width: 1080px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
+/* 모든 메뉴의 본문·상단 메뉴·바닥글 폭을 덱 순위와 같게 1200px */
+.container { width: 100%; max-width: 1200px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
 
 /* 상단 메뉴 */
 .topbar { position: sticky; top: 0; z-index: 20; background: var(--nav); color: var(--nav-ink); border-bottom: 2px solid var(--accent); }
@@ -273,12 +274,13 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 /* 덱 시너지: 목록은 아이콘 + 숫자, 상세는 이름까지 */
 .tchips { display: flex; flex-wrap: wrap; gap: 3px 6px; margin-top: 5px; }
 /* 덱 순위: 챔피언 그림을 시너지 줄 길이에 맞게 크게 (그림 줄이 시너지 줄 너비를 꽉 채움) */
-.deck-comp { display: inline-flex; flex-direction: column; max-width: 520px; }
-.deck-comp .mini { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 46px); gap: 4px; }
+.deck-comp { display: inline-flex; flex-direction: column; max-width: 520px; overflow: visible; }
+/* 그림 크기 고정 (덱마다 칸 높이가 같게): 9칸 기준 46px, 별(★★★) 자리는 모든 덱에 미리 잡아 둠 */
+.deck-comp .mini { display: grid; grid-auto-flow: column; grid-auto-columns: max(26px, calc((100% - 32px) / 9)); gap: 4px; padding-top: 6px; }
 .deck-comp .mini .mu { position: relative; display: block; cursor: help; }
 .deck-comp .mini img { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 7px; border-width: 2px; }
 /* 리롤덱에서 3성으로 완성하는 챔피언: 그림 위에 금색 별 (테두리는 코스트 색 그대로) */
-.deck-comp .mini:has(.s3) { padding-top: 6px; }
+
 .deck-comp .mini i { position: absolute; left: 50%; top: -7px; transform: translateX(-50%); z-index: 1; padding: 0 3px; border-radius: 4px; background: rgba(15, 20, 30, 0.85); color: #e3b955; font-style: normal; font-size: 9px; line-height: 12px; letter-spacing: -1px; white-space: nowrap; }
 /* 상징을 든 챔피언: 그림 오른쪽 아래 구석에 상징 */
 .deck-comp .mini .emb { position: absolute; right: -4px; bottom: -4px; z-index: 1; width: 45%; max-width: 20px; aspect-ratio: 1; border-radius: 50%; background: rgba(15, 20, 30, 0.9); padding: 1px; }
@@ -293,11 +295,68 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .deck-comp .mini .mu-build img.emb-i { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 1px var(--accent); }
 /* 덱 이름 아래 상징 태그 */
 .em-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+/* 덱 이름 아래 상징 태그: 한 줄(넘치면 …), 태그가 없어도 같은 높이 */
+/* 태그는 잘리지 않게 폭 제한 없이 (덱 칸 폭이 그만큼 맞춰짐) */
+.c-name .em-tags { flex-wrap: nowrap; height: 22px; }
+.c-name .em-tag { flex: none; }
+/* 글자 줄 높이를 한글 글자보다 넉넉하게 (줄 높이가 작으면 글자 아래가 잘려 보였음) */
+.c-name .em-tag > span { overflow: hidden; text-overflow: ellipsis; line-height: 18px; }
+/* 휴대폰은 덱이 카드로 따로 보여서 줄 맞춤이 필요 없음 → 상징이 없는 덱은 빈 자리를 두지 않음 */
+@media (max-width: 640px) { .c-name .em-tags:empty { display: none; } }
+/* 상징 태그 꼬리(· 누구 / · 선택): 다른 곳의 .ex(보드 예시 상자) 모양과 이름이 겹쳐 테두리가 생겼어서 이름을 바꿈 */
+.em-tag .em-who { font-style: normal; font-weight: inherit; color: inherit; }
 .em-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px 2px 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--chip, transparent); font-size: 11.5px; line-height: 1.3; white-space: nowrap; }
 .em-tag img { width: 18px; height: 18px; border-radius: 50%; }
 .em-tag.opt { opacity: 0.6; border-style: dashed; }
 .deck-comp .mini em { position: absolute; left: 50%; bottom: -5px; transform: translateX(-50%); max-width: calc(100% + 10px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; border-radius: 4px; background: rgba(15, 20, 30, 0.85); color: #fff; font-style: normal; font-size: 9.5px; line-height: 14px; }
-.deck-comp .tchips { margin-top: 7px; }
+/* 덱 칸 시너지: 줄바꿈 없이 한 줄로 오른쪽까지 모두 (덱마다 칸 높이가 같게). 휴대폰은 그 줄만 옆으로 밀어서 봄 */
+/* 덱 칸 시너지: 스크롤 없이 한 줄. 넘치는 덱은 app.js가 tight·xtight(촘촘하게)로, 그래도 넘치면 wrap2(이름 그대로 두 줄) */
+.deck-comp .tchips { margin-top: 7px; flex-wrap: nowrap; max-width: 100%; overflow: hidden; gap: 3px 4px; }
+/* 덱 칸 시너지 칩은 조금 좁게 (이름까지 한 줄에 더 많이 들어가게) */
+.deck-comp .tchip { font-size: 11.5px; padding-right: 6px; gap: 3px; }
+.deck-comp .tchip .trait { width: 19px; height: 19px; }
+/* 촘촘하게: 글자 크기·자간·아이콘은 그대로 두고 칩 사이 간격과 안쪽 여백만 줄임 (덱마다 글씨가 달라 보이지 않게) */
+.deck-comp .tchips.tight { gap: 2px; }
+.deck-comp .tchips.tight .tchip { padding-right: 4px; gap: 2px; }
+/* 덱 순위: 숫자 칸 여백을 조금 줄여 시너지 칸에 공간을 더 줌 */
+#sv-decks .stat-table td.c-stat, #sv-decks .stat-table th { padding-left: 4px; padding-right: 4px; }
+.deck-comp .tchips.compact { gap: 3px 4px; }
+.deck-comp .tchips.compact .tchip { padding-right: 6px; gap: 2px; }
+.deck-comp .tchips.compact .tchip > span:not(.trait) { display: none; }
+/* 하나씩 줄인 시너지: 아이콘+숫자 */
+.deck-comp .tchip.ico { padding-right: 6px; gap: 2px; }
+.deck-comp .tchip.ico > span:not(.trait) { display: none; }
+.deck-comp .tchips.wrap2 { flex-wrap: wrap; }
+.deck-comp .tchips > * { flex: none; }
+/* 긴 시너지 줄이 표의 최소 폭 계산에 들어가지 않게 (폭 0에서 시작해 칸 폭만큼 채움) → 좁은 화면에서도 표가 화면 안에 */
+.deck-comp .tchips { width: 0; min-width: 100%; }
+/* 덱 순위: 시너지 줄이 칸보다 길면 오른쪽(통계 숫자 아래)으로 이어서 한 줄로 보여 줌. 숫자는 줄 가운데, 시너지는 줄 아래쪽이라 겹치지 않음 */
+@media (min-width: 641px) {
+  #sv-decks .deck-comp .tchips { overflow: visible; flex-wrap: nowrap; position: relative; z-index: 1; }
+  #sv-decks .stat-table td.c-comp { overflow: visible; }
+}
+/* PC: 덱 칸은 남는 폭을 쓰되 최대 446px(그림 46px × 9칸). 화면이 좁으면 그림이 같이 작아져서 표가 화면보다 넓어지지 않음.
+   모든 덱이 같은 폭을 써서 칸 높이는 계속 같음 */
+.deck-comp { width: 100%; }
+.deck-comp .mini { max-width: 446px; }
+.stat-table td.c-comp { width: 100%; }
+/* 덱 순위(PC): 숫자마다 위에 작은 이름표 (스크롤을 내려도 어떤 숫자인지 알게). 휴대폰은 원래 카드에 이름표가 있음 */
+@media (min-width: 641px) {
+  #sv-decks .stat-table td.c-stat::before { content: attr(data-label); display: block; margin-bottom: 2px; font-family: var(--body); font-size: 10.5px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+  /* 이름표+숫자 묶음을 줄 위쪽에 (아래쪽은 오른쪽으로 이어지는 시너지 자리) */
+  #sv-decks .stat-table tr.deck-row > td.c-stat { vertical-align: top; padding-top: 22px; }
+}
+/* 시너지가 두 줄인 덱도 번호·유형·덱 이름 위치가 다른 덱과 같게 위쪽 기준으로 (높이 95px 줄의 가운데와 같은 자리) */
+@media (min-width: 641px) {
+  #sv-decks .stat-table tr.deck-row > td.c-rank, #sv-decks .stat-table tr.deck-row > td.c-type, #sv-decks .stat-table tr.deck-row > td.c-name { vertical-align: top; }
+  /* 덱 아이콘·이름 줄의 가운데를 왼쪽 유형 표시(8렙 운영 등)의 가운데와 같은 높이로 */
+  #sv-decks .stat-table tr.deck-row > td.c-name { padding-top: 21px; }
+  #sv-decks .stat-table tr.deck-row > td.c-name .em-tags { margin-top: 2px; height: 22px; }
+  #sv-decks .stat-table tr.deck-row > td.c-type, #sv-decks .stat-table tr.deck-row > td.c-rank { padding-top: 30px; }
+}
+@media (max-width: 640px) {
+  .deck-comp { width: auto; }
+}
 .tchip.bumped { box-shadow: 0 0 0 2px var(--tb); }
 .tchip.bumped s { color: var(--muted); font-weight: 400; margin-right: 3px; }
 .tchip.eclipse { --tb: #d9a441; background: linear-gradient(90deg, #f6d27a33, #8ab4ff33); font-weight: 700; }
@@ -310,7 +369,8 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .tl-row { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .tl-row b { font-family: var(--mono); }
 .style-wait { font-family: var(--body); font-size: 11px; color: var(--muted); white-space: nowrap; }
-.style-tag { display: inline-block; font-family: var(--body); font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--sc); color: var(--sc); vertical-align: middle; white-space: nowrap; }
+/* 덱 유형 표시: 글자 길이와 상관없이 모두 같은 크기의 칸 (8렙·9렙이 3코 리롤보다 작아 보이지 않게) */
+.style-tag { display: inline-block; box-sizing: border-box; min-width: 68px; text-align: center; font-family: var(--body); font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--sc); color: var(--sc); vertical-align: middle; white-space: nowrap; }
 .style-tag.r1 { --sc: var(--t1); }
 .style-tag.r2 { --sc: var(--t2); }
 .style-tag.r3 { --sc: var(--t3); }
@@ -329,6 +389,12 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .t2 { --ag: #d6a536; }
 .t3 { --ag: #b07ae8; }
 .aug-tier-btn.t1, .aug-tier-btn.t2, .aug-tier-btn.t3 { --tc: var(--ag); }
+/* 수호령 도감: 초록 테두리(프리즘판 있으면 보라), 강화·프리즘 설명은 이름표를 붙여 한 칸에 */
+.aug.wisp { --ag: #3fae7a; }
+.aug.wisp.has-p { --ag: #b07ae8; }
+.wisp-v { margin-top: 6px !important; }
+.wisp-v span { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; color: #111; background: #3fae7a; vertical-align: 1px; }
+.wisp-v.pr span { background: #b07ae8; }
 .sv-filters { flex-wrap: wrap; gap: 6px; margin: -2px 0 14px; }
 .sv-filters button { padding: 7px 14px; font-size: 14px; }
 .cost-filter button { font: inherit; font-family: var(--mono); font-weight: 700; font-size: 13px; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--tc, var(--ink)); cursor: pointer; }
@@ -343,8 +409,9 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .nm img { width: 34px; height: 34px; border-radius: 7px; border: 2px solid var(--cc, var(--line)); background: var(--line); flex: none; }
 .nm .trait { flex: none; width: 34px; height: 34px; border-radius: 7px; }
 .nm .trait img { width: 22px; height: 22px; border: 0; border-radius: 0; background: none; }
-.nm b { font-weight: 700; white-space: normal; }
-.nm small { display: block; color: var(--muted); font-weight: 400; }
+/* 덱 이름·캐리 이름은 한 줄로 (긴 이름이 두 줄로 접혀 덱마다 이름 높이가 달라지지 않게) */
+.nm b { font-weight: 700; white-space: nowrap; }
+.nm small { display: block; color: var(--muted); font-weight: 400; white-space: nowrap; }
 .deck-row { cursor: pointer; }
 .deck-row.open { background: var(--bg); }
 .chev { color: var(--muted); font-size: 11px; }
@@ -520,7 +587,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .ar-champ { width: 30px; height: 30px; border-radius: 999px; border: 2px solid var(--cc); object-fit: cover; flex: none; }
 .ar-champ.big { width: 48px; height: 48px; }
 .ar-list { display: flex; flex-direction: column; }
-.ar-row { display: grid; grid-template-columns: 28px minmax(150px, 0.8fr) minmax(0, 1.6fr) auto; gap: 8px 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.ar-row { display: grid; grid-template-columns: 28px minmax(150px, 0.6fr) minmax(0, 1.8fr) auto; gap: 8px 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
 .ar-row .em-rank { font-family: var(--mono); color: var(--muted); font-size: 13px; }
 .ar-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ar-main b { font-size: 14px; }
@@ -533,8 +600,11 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .ar-stats .diff { font-size: 11px; font-family: var(--mono); }
 .ar-note { margin-top: 10px; }
 /* 같이 들면 좋은 아이템 (유물·찬템 줄 아래) */
-.ar-pairs { grid-column: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--muted); }
-.ar-pairs-h { font-weight: 700; color: var(--ink); margin-right: 2px; }
+/* 같이 들면 좋은 아이템: 제목은 위에 작게, 아이템은 아래 한 줄로 */
+.ar-pairs { grid-column: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.ar-pairs-h { font-size: 11px; font-weight: 700; color: var(--muted); }
+.ar-pair-list { display: flex; flex-wrap: nowrap; gap: 6px; max-width: 100%; }
+.ar-pair { flex: none; white-space: nowrap; }
 .ar-pair { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink); }
 .ar-pair small { font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .ar-pair small.good { color: var(--good); }
@@ -548,6 +618,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   .ar-row { grid-template-columns: 22px minmax(0, 1fr); }
   .ar-stats { grid-column: 2; justify-content: flex-start; text-align: left; gap: 16px; }
   .ar-pairs { grid-column: 2; }
+  .ar-pair-list { flex-wrap: wrap; }
 }
 .panel .em-clear { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; padding: 7px 16px; font-size: 14px; font-weight: 700; color: var(--ink); background: var(--bg); border: 1px solid var(--accent); border-radius: 999px; box-shadow: inset 0 -2px 0 var(--accent); }
 .panel .em-clear:hover { background: var(--accent); color: var(--accent-ink, #111); }
@@ -616,7 +687,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   .nm { min-width: 0; gap: 8px; }
   .nm img, .nm .trait { width: 30px; height: 30px; }
   .deck-comp { display: flex; max-width: none; }
-  .deck-comp .mini { grid-auto-columns: minmax(0, 1fr); gap: 3px; }
+  .deck-comp .mini { grid-auto-columns: calc((100% - 24px) / 9); gap: 3px; }
   .tchip { font-size: 11.5px; padding-right: 6px; }
   .tchip .trait { width: 18px; height: 18px; }
 
@@ -649,7 +720,6 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   .em-deck { grid-template-columns: 20px minmax(0, 1fr); gap: 6px 8px; padding: 14px 0; }
   .em-main { gap: 6px; }
   .em-main .deck-comp { max-width: none; }
-  .em-main .tchip:nth-child(n+5) { display: none; }
   .em-stats { grid-column: 2; grid-row: 2; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .em-stats > div { flex: 1; justify-items: center; padding: 5px 4px; background: var(--bg); }
   .em-stats > div + div { border-left: 1px solid var(--line); }
@@ -694,6 +764,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
       <a href="/decks" data-page="decks">덱 순위</a>
       <a href="/champs" data-page="champs">챔피언 순위</a>
       <a href="/augs" data-page="augs">증강</a>
+      <a href="/wisps" data-page="wisps">수호령</a>
   </div>
 </header>
 
@@ -750,6 +821,10 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
       <div class="page-head"><h1>증강</h1><p>이번 세트 증강을 실버 → 골드 → 프리즘 순서로 모았어요.</p></div>
       <div class="stats-view" id="sv-augs"></div>
     </section>
+    <section id="page-wisps" hidden>
+      <div class="page-head"><h1>수호령</h1><p>이번 세트(18) 수호령을 모았어요. 같은 수호령의 일반판·강화판·프리즘판 설명을 한 칸에 보여 줘요.</p></div>
+      <div class="stats-view" id="sv-wisps"></div>
+    </section>
 
 
   </div>
@@ -768,7 +843,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261102-133"></script>
+<script src="/app.js?v=20261102-182"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -776,7 +851,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   /* ---------- 페이지 이동 ---------- */
   // 주소 경로로 페이지를 정함 (/decks, /emblems, /player/kr/…). 메뉴를 누르면 그 주소로 새로 불러옴
   // 아이템 순위(/items)는 메뉴에서 뺐음: 예전 주소로 들어오면 홈으로
-  const pages = ['home', 'player', 'decks', 'champs', 'emblems', 'artifacts', 'radiant', 'augs'];
+  const pages = ['home', 'player', 'decks', 'champs', 'emblems', 'artifacts', 'radiant', 'augs', 'wisps'];
   function route() {
     // 예전 #decks 식 주소로 들어오면 새 주소로 보냄
     if (location.hash.length > 1) { location.replace('/' + location.hash.slice(1)); return; }
