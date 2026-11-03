@@ -8,6 +8,7 @@
 // DB: Supabase Postgres (비밀값 DATABASE_URL, src/db.js)
 import { openDb, bulkInsert } from './db.js';
 import { PG_SCHEMA, SCHEMA_VERSION } from './schema-pg.js';
+import { UNIT_FORMS, FORM_UNIT_TRAITS, FORM_EMBLEMS } from './unit-forms.js';
 
 const ROUTES = {
   kr: { platform: 'kr', regional: 'asia' },
@@ -1295,7 +1296,7 @@ function addMatch(agg, m, patchState) {
       const first = !counted.has(u.character_id);
       if (first) {
         counted.add(u.character_id);
-        bump(a.units, u.character_id, place, u.tier === 3 ? 1 : 0);
+        bump(a.units, unitForm(u.character_id, p), place, u.tier === 3 ? 1 : 0);
       }
       for (const item of u.itemNames || []) bump(a.items, item, place, 0);
       // 챔피언별 아이템: 같은 아이템을 두 개 들어도 한 번만 셈 (사용률이 100%를 넘지 않게).
@@ -1407,6 +1408,28 @@ function addMatch(agg, m, patchState) {
       });
     }
   }
+}
+
+// 럭스처럼 형태가 여러 개인 챔피언: 게임 기록에는 기본 형태(DA_Lux18_Base)로만 와서 켜진 시너지로 형태를 정함.
+// 형태 특성은 럭스가 +2를 더하므로, 그 특성 인원에서 다른 챔피언(+1씩)과 상징(+1씩)을 빼고 2가 남는 특성이
+// 딱 하나일 때만 그 형태로 봄. 확실하지 않으면 그냥 기본 형태(럭스)
+function unitForm(id, p) {
+  const forms = UNIT_FORMS[id];
+  if (!forms) return id;
+  const own = new Map();
+  for (const u of p.units || []) {
+    if (UNIT_FORMS[u.character_id]) continue;
+    const ts = new Set(FORM_UNIT_TRAITS[u.character_id] || []);
+    for (const t of ts) own.set(t, (own.get(t) || 0) + 1);
+    // 상징은 그 특성이 없는 챔피언이 들었을 때만 +1 (같은 상징 두 개도 한 번만)
+    const got = new Set();
+    for (const it of u.itemNames || []) {
+      const t = FORM_EMBLEMS[it];
+      if (t && !ts.has(t) && !got.has(t)) { got.add(t); own.set(t, (own.get(t) || 0) + 1); }
+    }
+  }
+  const hits = (p.traits || []).filter(t => forms[t.name] && t.num_units - (own.get(t.name) || 0) >= 2);
+  return hits.length === 1 ? forms[hits[0].name] : id;
 }
 
 function bump(map, id, place, extra, sample) {

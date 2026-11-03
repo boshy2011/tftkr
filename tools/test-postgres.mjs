@@ -14,6 +14,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
   .replace('export default {', 'const __worker = {');
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
+  `import { UNIT_FORMS, FORM_UNIT_TRAITS, FORM_EMBLEMS } from ${JSON.stringify(new URL('src/unit-forms.js', root).href)};\n` +
   src + '\nexport { save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, TIER_FRESH };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
@@ -188,6 +189,36 @@ ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.game
   await pgl.query("DELETE FROM seen WHERE id = 'KR_8'");
   ok(byUnit.builds.length === 1 && byUnit.builds[0].build.length === 3 && byItem.builds.length === 1 && few.builds.length === 0 && none.builds.length === 0,
     `3신기 API: 챔피언별 ${JSON.stringify(byUnit.builds)} / 아이템별 ${byItem.builds.length}줄 / 2판짜리 ${few.builds.length}줄 / 이름 일부만 맞으면 ${none.builds.length}줄`);
+}
+
+// 럭스 형태: 기록에는 기본 럭스로만 와서, 럭스의 +2가 있어야 맞는 시너지가 딱 하나일 때만 그 형태로 셈
+{
+  const agg = new Map();
+  const m5 = match(9);
+  const lux = (items = []) => unit('DA_Lux18_Base', 1, 6, items);
+  const boards = [
+    // 1 지옥불 4 = 아칼리·바루스 2 + 럭스 2 → 지옥불 럭스
+    // (원시 2는 시비르·바이로 이미 켜져 있어서 원시 럭스로 보지 않음)
+    { units: [lux(), unit('DA_18_Akali_AD', 2, 1), unit('DA_18_Varus', 2, 1), unit('DA_18_Sivir', 2, 1), unit('DA_Vi18', 2, 1)], traits: [['DA_18_Inferno', 4], ['DA_Primal18', 2]] },
+    // 2 지옥불 5 = 다른 챔피언 2 + 지옥불 상징 1 + 럭스 2 → 지옥불 럭스 (상징 빼고도 2 남음)
+    { units: [lux(), unit('DA_18_Akali_AD', 2, 1), unit('DA_18_Varus', 2, 1), unit('DA_18_Sett', 2, 1, ['DA_18_EmblemInferno'])], traits: [['DA_18_Inferno', 5]] },
+    // 3 지옥불 3 = 다른 챔피언 2 + 상징 1 → 럭스 몫이 없어서 그냥 럭스
+    { units: [lux(), unit('DA_18_Sett', 2, 1, ['DA_18_EmblemInferno']), unit('DA_18_Akali_AD', 2, 1), unit('DA_18_Varus', 2, 1)], traits: [['DA_18_Inferno', 3]] },
+    // 4 개화 5 = 다른 챔피언 3 + 럭스 2 → 개화 럭스
+    { units: [lux(), unit('DA_18_Yorick', 2, 1), unit('DA_18_Sett', 2, 1), unit('DA_18_Ahri', 2, 1)], traits: [['DA_18_Blossom', 5]] },
+    // 5 기록에 형태가 찍혀 온 럭스는 그대로
+    { units: [unit('DA_18_Lux_Moonbeam', 1, 6)], traits: [['DA_18_Lunar', 2]] },
+  ];
+  m5.info.participants.forEach((p, i) => {
+    const b = boards[i % boards.length];
+    p.units = b.units;
+    p.traits = b.traits.map(([name, n]) => ({ name, num_units: n, style: 1, tier_current: 1 }));
+  });
+  w.addMatch(agg, m5, patchState);
+  const u = agg.get('18.5c').units;
+  const games = id => (u.get(id) || {}).games || 0;
+  ok(games('DA_18_Lux_Inferno') === 4 && games('DA_Lux18_Base') === 2 && games('DA_Lux18_Blossom') === 1 && games('DA_18_Lux_Moonbeam') === 1,
+    `럭스 형태: 지옥불 ${games('DA_18_Lux_Inferno')} / 그냥 럭스 ${games('DA_Lux18_Base')} / 개화 ${games('DA_Lux18_Blossom')} / 달빛 ${games('DA_18_Lux_Moonbeam')}`);
 }
 
 // 값을 SQL에 적어 넣을 때 따옴표·역슬래시·SQL 같은 글자가 그대로 값으로만 들어가는지
