@@ -223,7 +223,7 @@ ok(cleaned && await left('t_decks') === 0 && await left('deck_examples') === 0 &
 ok(await left('seen') === 3, `30일 지난 게임 기록 삭제: 남은 ${await left('seen')}개`);
 ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 않음');
 
-// 지난 패치 정리: 새 패치가 나오고 7일 지나면 바로 앞 패치를 지움 (최신 패치는 항상 남김)
+// 지난 패치 정리: 새 패치가 나오고 하루 지나면 바로 앞 패치를 지움 (최신 패치는 항상 남김)
 {
   await w.setMeta(env, 'tft_set', 18).run();
   await pgl.query("DELETE FROM t_patches"); await pgl.query("DELETE FROM t_units");
@@ -232,15 +232,15 @@ ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 �
   const patchesLeft = async () => (await pgl.query('SELECT DISTINCT patch FROM t_units ORDER BY patch')).rows.map(r => r.patch).join(',');
   const kst = d => Date.parse(d + 'T06:00:00+09:00');
   const run = async now => { await w.setMeta(env, 'cleanup_at', 0).run(); await w.cleanup(env, now); return patchesLeft(); };
-  // 18.5c 시작(10/28) 6일 뒤: 18.5b 다음 패치(18.5c)가 7일 안 됐으니 18.5b는 남고, 18.5(다음 18.5b가 10/23)는 지움
-  const a = await run(kst('2026-11-03'));
-  // 18.5c 시작 7일 뒤: 18.5b도 지움
-  const b = await run(kst('2026-11-04'));
-  // 18.6 처음 등장(일정표에 없음): 처음 본 시각 기준 7일 뒤에 18.5c 지움
+  // 18.5c 시작(10/28) 12시간 뒤: 18.5c가 하루 안 됐으니 18.5b는 남고, 18.5(다음 18.5b가 10/23)는 지움
+  const a = await run(kst('2026-10-28') + 12 * 3600e3);
+  // 18.5c 시작 하루 뒤: 18.5b도 지움
+  const b = await run(kst('2026-10-29'));
+  // 18.6 처음 등장(일정표에 없음): 처음 본 시각 기준 하루 뒤에 18.5c 지움
   await pgl.query("INSERT INTO t_units (patch, tier, id, games, place_sum, top4, wins) VALUES ('18.6', 'DIAMOND', 'TFT18_X', 1, 1, 1, 1)");
   await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('18.6', 'DIAMOND', 1, 0)");
   const c = await run(kst('2026-11-11'));
-  const d = await run(kst('2026-11-18'));
+  const d = await run(kst('2026-11-12'));
   ok(a === '18.5b,18.5c' && b === '18.5c' && c === '18.5c,18.6' && d === '18.6',
-    `지난 패치 정리: 6일 뒤 ${a} / 7일 뒤 ${b} / 18.6 첫날 ${c} / 18.6 7일 뒤 ${d}`);
+    `지난 패치 정리: 12시간 뒤 ${a} / 하루 뒤 ${b} / 18.6 첫날 ${c} / 18.6 하루 뒤 ${d}`);
 }

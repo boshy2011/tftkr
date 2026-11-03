@@ -996,7 +996,7 @@ const SEEN_KEEP_DAYS = 30;
 // - 지금 세트보다 이전 세트의 통계와 덱 보드 예시 (세트가 바뀌면 챔피언·특성이 달라져서 필요 없음)
 // 패치별로 쌓는 통계 표 (패치를 지울 때 함께 지움)
 const PATCH_TABLES = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_unit_item_pairs', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples'];
-const PATCH_KEEP_AFTER_NEXT = 7 * 86400e3;
+const PATCH_KEEP_AFTER_NEXT = 1 * 86400e3;
 
 // 패치 시작 시각: 일정표(PATCHES)에 있으면 그 날짜, 없으면(18.6처럼 자동으로 붙은 번호) 처음 본 시각을 meta에 적어 두고 씀
 async function patchStart(env, patch, now) {
@@ -1008,7 +1008,7 @@ async function patchStart(env, patch, now) {
   return now;
 }
 
-// 지울 패치: 바로 다음 패치가 시작된 지 7일이 지난 패치들 (가장 최신 패치는 항상 남김)
+// 지울 패치: 바로 다음 패치가 시작된 지 하루가 지난 패치들 (가장 최신 패치는 항상 남김)
 async function expiredPatches(env, now) {
   const list = (await env.DB.prepare('SELECT DISTINCT patch FROM t_patches UNION SELECT DISTINCT patch FROM deck_examples').all()).results
     .map(r => r.patch).filter(p => /^\d+\./.test(p))
@@ -1042,8 +1042,8 @@ async function cleanup(env, now) {
       }
     }
   }
-  // 지난 패치 정리: 새 패치(핫픽스 포함)가 나오고 7일이 지나면 그 바로 앞 패치 기록을 지움.
-  // 예) 18.5b가 나오고 7일 뒤 18.5 삭제, 18.6이 나오고 7일 뒤 18.5c 삭제. 화면은 지금 패치만 보여 줘서 용량만 아낌
+  // 지난 패치 정리: 새 패치(핫픽스 포함)가 나오고 하루가 지나면 그 바로 앞 패치 기록을 지움.
+  // 예) 18.5b가 나오고 하루 뒤 18.5 삭제, 18.6이 나오고 하루 뒤 18.5c 삭제. 화면은 지금 패치만 보여 줘서 용량만 아낌
   const old = await expiredPatches(env, now);
   if (old.length) for (const t of PATCH_TABLES) stmts.push(env.DB.prepare(`DELETE FROM ${t} WHERE patch IN (${inList(old)})`).bind(...old));
   stmts.push(setMeta(env, 'cleanup_at', now));
