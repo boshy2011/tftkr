@@ -696,6 +696,9 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .ar-main small { display: block; font-size: 12px; color: var(--muted); font-weight: 400; }
 .ar-stats { display: flex; gap: 14px; text-align: right; justify-content: flex-end; }
 .ar-stats > div { display: flex; flex-direction: column; gap: 1px; }
+/* 평균 등수·판수 칸 너비를 고정해서 줄마다 세로로 맞춤 (판수 20,419판까지) */
+.ar-stats > div:first-child { width: 62px; }
+.ar-stats > div:last-child { width: 84px; }
 .ar-stats small { font-size: 11px; color: var(--muted); }
 .ar-stats b { font-family: var(--mono); font-size: 15px; }
 .ar-stats .diff { font-size: 11px; font-family: var(--mono); }
@@ -704,15 +707,17 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 /* 같이 들면 좋은 아이템: 제목은 위에 작게, 아이템은 아래 한 줄로 */
 .ar-pairs { grid-column: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
 .ar-pairs-h { font-size: 11px; font-weight: 700; color: var(--muted); }
-.ar-pair-list { display: flex; flex-wrap: nowrap; gap: 6px; max-width: 100%; }
+.ar-pair-list { display: flex; flex-wrap: wrap; gap: 4px 5px; max-width: 100%; }
 .ar-pair { flex: none; white-space: nowrap; }
 .ar-pair { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink); }
 .ar-pair small { font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .ar-pair small.good { color: var(--good); }
 .ar-pair small.bad { color: var(--bad); }
 .ar-pair-ico { width: 20px; height: 20px; border-radius: 5px; }
-.ar-build { gap: 2px; padding-left: 3px; }
-.ar-build small:first-of-type { margin-left: 4px; }
+.ar-build { gap: 1px; padding: 2px 7px 2px 3px; }
+.ar-build .ar-pair-ico { width: 18px; height: 18px; }
+.ar-build small:first-of-type { margin-left: 3px; }
+.ar-build small + small { margin-left: 3px; }
 .ar-group { margin: 14px 0 2px; font-size: 13px; font-weight: 700; color: var(--ink); }
 .ar-group small { font-weight: 400; font-size: 12px; margin-left: 6px; }
 @media (max-width: 640px) {
@@ -721,7 +726,6 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   .ar-row { grid-template-columns: 22px minmax(0, 1fr); }
   .ar-stats { grid-column: 2; justify-content: flex-start; text-align: left; gap: 16px; }
   .ar-pairs { grid-column: 2; }
-  .ar-pair-list { flex-wrap: wrap; }
 }
 .panel .em-clear { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; padding: 7px 16px; font-size: 14px; font-weight: 700; color: var(--ink); background: var(--bg); border: 1px solid var(--accent); border-radius: 999px; box-shadow: inset 0 -2px 0 var(--accent); }
 .panel .em-clear:hover { background: var(--accent); color: var(--accent-ink, #111); }
@@ -975,7 +979,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261103-269"></script>
+<script src="/app.js?v=20261103-273"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);

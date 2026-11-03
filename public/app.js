@@ -2192,6 +2192,7 @@
   Object.keys(AR_KINDS).forEach(k => { arViews[k] = { data: null, tiers: '', mode: 'item', pick: null, q: '', loading: false }; }); // 처음엔 앞 버튼(유물·찬템으로 보기)
   const ART_MIN = 50; // 그 챔피언이 그 아이템을 든 판이 50판보다 적으면 숫자가 흔들려서 뺌
   const PAIR_MIN = 10; // 같이 든 아이템: 그 조합이 10판 이상일 때만 (2026-11-02부터 모으기 시작)
+  const BUILD_SHOW = 4; // 줄마다 3신기는 4개까지 (PC는 한 줄, 좁은 화면은 두 줄까지. 스크롤 없음)
   const BUILD_MIN = 10; // 3신기: 그 3개 조합이 10판 이상일 때만 (2026-11-03부터 모으기 시작)
 
   async function showArtifacts(k) {
@@ -2304,12 +2305,12 @@
         .then(() => { if (v.pick === pick && $(cfg.box).isConnected) { const y = window.scrollY; renderArtifacts(k); window.scrollTo(0, y); } });
     }
     const buildInfo = v.builds[pairKey] || { list: [] };
-    // 그 챔피언이 그 아이템을 넣은 3신기 중 BUILD_MIN판 이상, 평균 등수가 좋은 순 2개 (아이템 3개 아이콘 + 평균 등수 + 판수)
+    // 그 챔피언이 그 아이템을 넣은 3신기 중 BUILD_MIN판 이상, 평균 등수가 좋은 순 BUILD_SHOW개 (아이템 3개 아이콘 + 평균 등수 + 판수)
     const buildLine = (unitId, itemId) => {
       if (!cfg.builds) return '';
       if (buildInfo.loading) return '<div class="ar-pairs"><small>3신기 불러오는 중…</small></div>';
       const best = buildInfo.list.filter(b => b.unit === unitId && b.build.includes(itemId) && b.n >= BUILD_MIN && buildFits(b.build, itemId, v.bsel))
-        .map(b => ({ ...b, avg: b.place_sum / b.n })).sort(byAvg).slice(0, 2);
+        .map(b => ({ ...b, avg: b.place_sum / b.n })).sort(byAvg).slice(0, BUILD_SHOW);
       if (!best.length) return '<div class="ar-pairs"><span class="ar-pairs-h">추천 3신기</span><small>' + (v.bsel.size ? '이 조합은 아직 기록이 적어요' : '기록을 모으는 중이에요') + '</small></div>';
       return '<div class="ar-pairs"><span class="ar-pairs-h">추천 3신기</span><div class="ar-pair-list">' + best.map(b =>
         '<span class="ar-pair ar-build">' + b.build.map(id => { const o = item(id); return img(o.img, 'ar-pair-ico', o.name); }).join('') +
