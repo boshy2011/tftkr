@@ -839,6 +839,9 @@ const isSpecialItem = id => /Artifact|Ornn|Radiant/i.test(id) && !/Potion/i.test
 // 일반 완성 아이템 (재료·상징·유물·찬템·물약·전략가 아이템 빼고): 아이템 추천의 일반 아이템 탭, 3신기 기록
 const isNormalItem = id => !/Artifact|Ornn|Radiant|Emblem|Component|Potion|Tutorial|Tactician/i.test(id);
 
+// 챔피언 하나로 찾을 때: 형태가 여러 개인 챔피언(럭스)이면 기본 형태로 찾았을 때 형태별 기록도 모두 합침
+const unitAndForms = unit => [unit, ...Object.values(UNIT_FORMS[unit] || {})];
+
 // 유물·찬템을 든 챔피언이 같이 든 아이템: ?unit=챔피언 (그 챔피언의 모든 유물·찬템) 또는 ?item=아이템 (그 아이템을 든 모든 챔피언)
 // 줄마다 { unit, item, other, n, place_sum }. 2판 미만 조합은 보내지 않음
 async function itemPairs(url, env) {
@@ -851,10 +854,11 @@ async function itemPairs(url, env) {
     patch = ps[0] && ps[0].patch;
   }
   if (!patch) return json({ patch: null, pairs: [] });
+  const ids = unit ? unitAndForms(unit) : [item];
   const pairs = (await env.DB
-    .prepare(`SELECT unit, item, other, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_item_pairs
-      WHERE patch = ? AND tier IN (${inList(tiers)}) AND ${unit ? 'unit' : 'item'} = ? GROUP BY unit, item, other HAVING SUM(n) >= 2`)
-    .bind(patch, ...tiers, unit || item).all()).results;
+    .prepare(`SELECT ${unit ? 'CAST(? AS TEXT) AS unit' : 'unit'}, item, other, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_item_pairs
+      WHERE patch = ? AND tier IN (${inList(tiers)}) AND ${unit ? 'unit' : 'item'} IN (${inList(ids)}) GROUP BY ${unit ? '' : 'unit, '}item, other HAVING SUM(n) >= 2`)
+    .bind(...(unit ? [unit] : []), patch, ...tiers, ...ids).all()).results;
   return json({ patch, pairs }, 200, 120);
 }
 
@@ -871,10 +875,11 @@ async function itemBuilds(url, env) {
   }
   if (!patch) return json({ patch: null, builds: [] });
   // build 는 'a|b|c' (이름 순) → 아이템 하나로 찾을 때는 앞뒤에 | 를 붙여 통째로 맞춤
+  const ids = unit ? unitAndForms(unit) : [];
   const rows = (await env.DB
-    .prepare(`SELECT unit, build, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_builds
-      WHERE patch = ? AND tier IN (${inList(tiers)}) AND ${unit ? 'unit = ?' : "('|' || build || '|') LIKE ?"} GROUP BY unit, build HAVING SUM(n) >= 5`)
-    .bind(patch, ...tiers, unit || '%|' + item + '|%').all()).results;
+    .prepare(`SELECT ${unit ? 'CAST(? AS TEXT) AS unit' : 'unit'}, build, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_builds
+      WHERE patch = ? AND tier IN (${inList(tiers)}) AND ${unit ? `unit IN (${inList(ids)})` : "('|' || build || '|') LIKE ?"} GROUP BY ${unit ? '' : 'unit, '}build HAVING SUM(n) >= 5`)
+    .bind(...(unit ? [unit] : []), patch, ...tiers, ...(unit ? ids : ['%|' + item + '|%'])).all()).results;
   return json({ patch, builds: rows.map(r => ({ unit: r.unit, build: r.build.split('|'), n: r.n, place_sum: r.place_sum })) }, 200, 120);
 }
 
@@ -1293,10 +1298,12 @@ function addMatch(agg, m, patchState) {
     const units = p.units || [];
     const counted = new Set();
     for (const u of units) {
+      // 럭스는 형태별(DA_18_Lux_Inferno …)로: 챔피언 순위·챔피언별 아이템·유물 짝·3신기 모두 같은 id
+      const uid = unitForm(u.character_id, p);
       const first = !counted.has(u.character_id);
       if (first) {
         counted.add(u.character_id);
-        bump(a.units, unitForm(u.character_id, p), place, u.tier === 3 ? 1 : 0);
+        bump(a.units, uid, place, u.tier === 3 ? 1 : 0);
       }
       for (const item of u.itemNames || []) bump(a.items, item, place, 0);
       // 챔피언별 아이템: 같은 아이템을 두 개 들어도 한 번만 셈 (사용률이 100%를 넘지 않게).
@@ -1304,9 +1311,9 @@ function addMatch(agg, m, patchState) {
       const itemKeys = new Set(u.itemNames || []);
       if (first) itemKeys.add('');
       for (const item of itemKeys) {
-        const k = u.character_id + '\n' + item;
+        const k = uid + '\n' + item;
         let ui = a.unitItems.get(k);
-        if (!ui) a.unitItems.set(k, ui = { unit: u.character_id, item, n: 0, place_sum: 0 });
+        if (!ui) a.unitItems.set(k, ui = { unit: uid, item, n: 0, place_sum: 0 });
         ui.n++;
         ui.place_sum += place;
       }
@@ -1315,9 +1322,9 @@ function addMatch(agg, m, patchState) {
       for (const item of held.filter(isSpecialItem)) {
         for (const other of held) {
           if (other === item || /Emblem|Potion/i.test(other)) continue;
-          const k = u.character_id + '\n' + item + '\n' + other;
+          const k = uid + '\n' + item + '\n' + other;
           let pr = a.itemPairs.get(k);
-          if (!pr) a.itemPairs.set(k, pr = { unit: u.character_id, item, other, n: 0, place_sum: 0 });
+          if (!pr) a.itemPairs.set(k, pr = { unit: uid, item, other, n: 0, place_sum: 0 });
           pr.n++;
           pr.place_sum += place;
         }
@@ -1327,9 +1334,9 @@ function addMatch(agg, m, patchState) {
       const full = (u.itemNames || []).filter(id => isNormalItem(id) || isSpecialItem(id) || /Emblem/i.test(id));
       if (full.length === 3 && (u.itemNames || []).length === 3) {
         const build = full.slice().sort().join('|');
-        const k = u.character_id + '\n' + build;
+        const k = uid + '\n' + build;
         let b = a.unitBuilds.get(k);
-        if (!b) a.unitBuilds.set(k, b = { unit: u.character_id, build, n: 0, place_sum: 0 });
+        if (!b) a.unitBuilds.set(k, b = { unit: uid, build, n: 0, place_sum: 0 });
         b.n++;
         b.place_sum += place;
       }

@@ -195,7 +195,7 @@ ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.game
 {
   const agg = new Map();
   const m5 = match(9);
-  const lux = (items = []) => unit('DA_Lux18_Base', 1, 6, items);
+  const lux = (items = ['DA_Artifact_Dawncore', 'TFT_Item_BlueBuff', 'TFT_Item_JeweledGauntlet']) => unit('DA_Lux18_Base', 1, 6, items);
   const boards = [
     // 1 지옥불 4 = 아칼리·바루스 2 + 럭스 2 → 지옥불 럭스
     // (원시 2는 시비르·바이로 이미 켜져 있어서 원시 럭스로 보지 않음)
@@ -219,6 +219,20 @@ ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.game
   const games = id => (u.get(id) || {}).games || 0;
   ok(games('DA_18_Lux_Inferno') === 4 && games('DA_Lux18_Base') === 2 && games('DA_Lux18_Blossom') === 1 && games('DA_18_Lux_Moonbeam') === 1,
     `럭스 형태: 지옥불 ${games('DA_18_Lux_Inferno')} / 그냥 럭스 ${games('DA_Lux18_Base')} / 개화 ${games('DA_Lux18_Blossom')} / 달빛 ${games('DA_18_Lux_Moonbeam')}`);
+  // 아이템 기록도 형태별로 쌓이고, 기본 럭스로 찾으면(챔피언으로 보기) 형태별 기록을 합쳐서 럭스 한 줄로
+  const ui = agg.get('18.5c').unitItems;
+  ok((ui.get('DA_18_Lux_Inferno\n') || {}).n === 4 && (ui.get('DA_18_Lux_Inferno\nDA_Artifact_Dawncore') || {}).n === 4 && (ui.get('DA_Lux18_Base\nDA_Artifact_Dawncore') || {}).n === 2,
+    `럭스 형태별 아이템 기록: ${JSON.stringify([...ui.values()].filter(x => /Lux/.test(x.unit) && x.item))}`);
+  await w.save(env, agg, ['KR_9'], Date.now(), patchState, 'DIAMOND');
+  await pgl.query("DELETE FROM seen WHERE id = 'KR_9'");
+  const lb = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&unit=DA_Lux18_Base'), env));
+  const lp = await read(await w.itemPairs(new URL('https://x/api/item-pairs?tiers=DIAMOND&unit=DA_Lux18_Base'), env));
+  const byArt = await read(await w.itemPairs(new URL('https://x/api/item-pairs?tiers=DIAMOND&item=DA_Artifact_Dawncore'), env));
+  const artUnits = [...new Set(byArt.pairs.filter(x => /Lux/.test(x.unit)).map(x => x.unit))].sort();
+  ok(lb.builds.length === 1 && lb.builds[0].unit === 'DA_Lux18_Base' && lb.builds[0].n === 7 &&
+    lp.pairs.every(x => x.unit === 'DA_Lux18_Base') && (lp.pairs.find(x => x.other === 'TFT_Item_BlueBuff') || {}).n === 7 &&
+    artUnits.join() === 'DA_18_Lux_Inferno,DA_Lux18_Base',
+    `럭스로 찾으면 합침: 3신기 ${JSON.stringify(lb.builds)} / 유물 짝 ${JSON.stringify(lp.pairs)} / 유물로 찾으면 형태별 ${artUnits}`);
 }
 
 // 값을 SQL에 적어 넣을 때 따옴표·역슬래시·SQL 같은 글자가 그대로 값으로만 들어가는지
