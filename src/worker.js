@@ -50,6 +50,7 @@ export default {
       else if (url.pathname === '/api/artifacts') res = await handle(() => artifacts(url, db.env));
       else if (url.pathname === '/api/item-pairs') res = await handle(() => itemPairs(url, db.env));
       else if (url.pathname === '/api/lobby-ranks') return await handle(() => lobbyRanks(request, db.env));
+      else if (url.pathname === '/api/status' && url.searchParams.get('explain') === '1') return await handle(() => explainProbe(db.env));
       else if (url.pathname === '/api/status') return await handle(() => status({ ...db.env, PROBE: url.searchParams.get('probe') === '1' }));
       else return json({ error: 'not_found' }, 404);
       if (res.status === 200) memPut(url.pathname + url.search, await res.clone().text());
@@ -880,6 +881,36 @@ async function status(env) {
     // DB 용량 (Supabase 무료 한도 500MB): 전체와 큰 표 순서 (MB)
     dbSize: await dbSize(env).catch(e => ({ error: e.message })),
   });
+}
+
+// ?explain=1: 화면이 쓰는 무거운 쿼리마다 실행 계획(EXPLAIN ANALYZE)과 지금 있는 색인 — 색인을 고를 때 보는 점검용 (읽기만 함)
+async function explainProbe(env) {
+  const tiers = SNAP_TIERS.split(',');
+  const patch = (await env.DB.prepare('SELECT patch FROM t_patches ORDER BY updated DESC LIMIT 1').first()).patch;
+  const decks = (await env.DB.prepare(`SELECT id FROM t_decks WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY id ORDER BY SUM(games) DESC LIMIT 150`).bind(patch, ...tiers).all()).results.map(r => r.id);
+  const one = decks.slice(0, 3), units = ['DA_18_Ezreal', 'DA_Draven18', 'DA_18_Kennen'];
+  const T = inList(tiers), P = [patch, ...tiers];
+  const qs = {
+    decks: [`SELECT id, SUM(games) AS games FROM t_decks WHERE patch = ? AND tier IN (${T}) GROUP BY id HAVING SUM(games) >= 3 ORDER BY games DESC LIMIT 500`, P],
+    deckUnitsTop: [`SELECT deck, unit, SUM(games) FROM t_deck_units WHERE patch = ? AND tier IN (${T}) AND deck IN (${inList(decks)}) GROUP BY deck, unit`, [...P, ...decks]],
+    deckTraitsTop: [`SELECT deck, trait, n, SUM(games) FROM t_deck_traits WHERE patch = ? AND tier IN (${T}) AND deck IN (${inList(decks)}) GROUP BY deck, trait, n`, [...P, ...decks]],
+    emblemTop: [`SELECT deck, unit, item, SUM(n) FROM t_deck_unit_items WHERE patch = ? AND tier IN (${T}) AND item LIKE '%Emblem%' AND deck IN (${inList(decks)}) GROUP BY deck, unit, item`, [...P, ...decks]],
+    emblemItems: [`SELECT item, deck, unit, SUM(n), SUM(place_sum) FROM t_deck_unit_items WHERE patch = ? AND tier IN (${T}) AND item LIKE '%Emblem%' GROUP BY item, deck, unit`, P],
+    emblemSets: [`SELECT deck, combo, SUM(n) FROM t_deck_emblem_sets WHERE patch = ? AND tier IN (${T}) GROUP BY deck, combo`, P],
+    emblemSetUnits: [`SELECT deck, combo, item, unit, SUM(n) FROM t_deck_emblem_set_units WHERE patch = ? AND tier IN (${T}) GROUP BY deck, combo, item, unit HAVING SUM(n) >= 2`, P],
+    deckItems: [`SELECT unit, item, SUM(n) FROM t_deck_unit_items WHERE patch = ? AND deck IN (${inList(one)}) AND tier IN (${T}) AND item NOT LIKE '%Emblem%' GROUP BY unit, item ORDER BY 3 DESC`, [patch, ...one, ...tiers]],
+    deckUnits: [`SELECT unit, SUM(games) FROM t_deck_units WHERE patch = ? AND deck IN (${inList(one)}) AND tier IN (${T}) GROUP BY unit`, [patch, ...one, ...tiers]],
+    unitItems: [`SELECT unit, item, SUM(n) FROM t_unit_items WHERE patch = ? AND tier IN (${T}) AND unit IN (${inList(units)}) AND item NOT LIKE '%Emblem%' GROUP BY unit, item`, [...P, ...units]],
+    examples: [`SELECT placement, level, board FROM deck_examples WHERE patch = ? AND deck IN (${inList(one)}) ORDER BY placement ASC, created DESC LIMIT 6`, [patch, ...one]],
+    artifacts: [`SELECT unit, item, SUM(n) FROM t_unit_items WHERE patch = ? AND tier IN (${T}) AND (item = '' OR item LIKE '%Artifact%') GROUP BY unit, item`, P],
+  };
+  const plans = {};
+  for (const [name, [sql, args]] of Object.entries(qs)) {
+    const rows = (await env.DB.prepare('EXPLAIN (ANALYZE, BUFFERS) ' + sql).bind(...args).all()).results;
+    plans[name] = rows.map(r => r['QUERY PLAN']).filter(l => !/^\s*(Planning|Buffers: shared hit=\d+$)/.test(l)).slice(0, 14);
+  }
+  const indexes = (await env.DB.prepare(`SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY tablename`).all()).results;
+  return json({ patch, plans, indexes: indexes.map(i => i.indexdef) });
 }
 
 async function dbSize(env) {
