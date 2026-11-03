@@ -811,12 +811,12 @@ async function artifacts(url, env) {
     patch = ps[0] && ps[0].patch;
   }
   if (!patch) return json({ patch: null, units: {} });
-  // kind=radiant 이면 찬란한 아이템(찬란한 물약은 뺌), kind=normal 이면 일반 완성 아이템(재료·상징·유물·찬템·물약 빼고), 아니면 유물
+  // kind=radiant 이면 찬란한 아이템(찬란한 물약은 뺌), kind=normal 이면 일반 완성 아이템(재료·상징·유물·찬템·물약·전략가 아이템 빼고), 아니면 유물
   const kind = url.searchParams.get('kind');
   const match = kind === 'radiant'
     ? `(item LIKE '%Radiant%' AND item NOT LIKE '%Potion%')`
     : kind === 'normal'
-      ? `(item NOT LIKE '%Artifact%' AND item NOT LIKE '%Ornn%' AND item NOT LIKE '%Radiant%' AND item NOT LIKE '%Emblem%' AND item NOT LIKE '%Component%' AND item NOT LIKE '%Potion%' AND item NOT LIKE '%Tutorial%')`
+      ? `(item NOT LIKE '%Artifact%' AND item NOT LIKE '%Ornn%' AND item NOT LIKE '%Radiant%' AND item NOT LIKE '%Emblem%' AND item NOT LIKE '%Component%' AND item NOT LIKE '%Potion%' AND item NOT LIKE '%Tutorial%' AND item NOT LIKE '%Tactician%')`
       : `((item LIKE '%Artifact%' OR item LIKE '%Ornn%') AND item NOT LIKE '%Radiant%')`;
   const rows = (await env.DB
     .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_items
@@ -835,8 +835,8 @@ async function artifacts(url, env) {
 
 // 유물·찬란한 아이템(찬란한 물약 제외): 같이 든 아이템을 모으는 대상
 const isSpecialItem = id => /Artifact|Ornn|Radiant/i.test(id) && !/Potion/i.test(id);
-// 일반 완성 아이템 (재료·상징·유물·찬템·물약 빼고): 아이템 추천의 일반 아이템 탭, 3신기 기록
-const isNormalItem = id => !/Artifact|Ornn|Radiant|Emblem|Component|Potion|Tutorial/i.test(id);
+// 일반 완성 아이템 (재료·상징·유물·찬템·물약·전략가 아이템 빼고): 아이템 추천의 일반 아이템 탭, 3신기 기록
+const isNormalItem = id => !/Artifact|Ornn|Radiant|Emblem|Component|Potion|Tutorial|Tactician/i.test(id);
 
 // 유물·찬템을 든 챔피언이 같이 든 아이템: ?unit=챔피언 (그 챔피언의 모든 유물·찬템) 또는 ?item=아이템 (그 아이템을 든 모든 챔피언)
 // 줄마다 { unit, item, other, n, place_sum }. 2판 미만 조합은 보내지 않음
