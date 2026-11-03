@@ -736,11 +736,11 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .em-detail { border-top: 1px solid var(--line); }
 /* 숫자 묶음: [상징 넣었을 때: 평균 등수 · 게임 수] [덱 전체: 평균 등수 · 순방률 · 게임 수] */
 /* PC는 작게, 줄 위쪽에만 (아래 시너지 줄이 숫자 밑으로 오른쪽 끝까지 이어지게) */
-.em-stats { display: flex; gap: 12px; align-items: stretch; line-height: 1.15; }
-.em-stats .es-g { display: grid; grid-auto-flow: column; grid-template-rows: auto auto; column-gap: 10px; row-gap: 2px; align-content: start; }
-.em-stats .es-g + .es-g { padding-left: 12px; border-left: 1px solid var(--line); }
+.em-stats { display: flex; gap: 18px; align-items: stretch; line-height: 1.15; }
+.em-stats .es-g { display: grid; grid-auto-flow: column; grid-template-rows: auto auto; column-gap: 18px; row-gap: 3px; align-content: start; }
+.em-stats .es-g + .es-g { padding-left: 18px; border-left: 1px solid var(--line); }
 .em-stats .es-h { grid-column: 1 / -1; grid-row: 1; font-size: 12px; font-weight: 700; color: var(--ink); }
-.em-stats .es-c { grid-row: 2; display: grid; justify-items: end; min-width: 44px; }
+.em-stats .es-c { grid-row: 2; display: grid; justify-items: end; row-gap: 2px; min-width: 48px; }
 .em-stats small { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .em-stats b { font-family: var(--mono); font-size: 17px; }
 
@@ -961,7 +961,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261103-247"></script>
+<script src="/app.js?v=20261103-249"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
