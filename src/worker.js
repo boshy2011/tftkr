@@ -152,8 +152,8 @@ async function riot(env, url) {
 
 // 세트 18 패치·핫픽스 일정 (TFT 공식 패치 노트의 본 패치일과 "추가 패치 노트" 날짜 순서대로 b, c, d).
 // 한국 시간 오전 6시에 바뀐다고 보고, 게임이 끝난 시각으로 어느 패치 게임인지 정함.
-// 새 패치·핫픽스가 나오면 여기에 한 줄 추가. 목록에 없는 새 본 패치(18.6 등)는
-// Data Dragon 버전이 바뀔 때 tftPatch()가 자동으로 번호를 올림.
+// 목록에 없는 새 본 패치(18.6 등)는 Data Dragon 버전이 바뀔 때 tftPatch()가 자동으로 번호를 올리고,
+// 그 핫픽스(18.6b 등)는 공식 패치 노트의 "추가 패치 노트" 날짜로 자동으로 찾음 (findNewPatches). 손으로 더하지 않아도 됨.
 const PATCHES = [
   ['18.1', '2026-08-26'], ['18.1b', '2026-08-27'], ['18.1c', '2026-08-28'], ['18.1d', '2026-09-01'],
   ['18.2', '2026-09-10'], ['18.2b', '2026-09-14'],
@@ -166,14 +166,60 @@ const backfillTarget = i => Math.min(1000, Math.ceil((PATCHES[i + 1].from - PATC
 
 const basePatch = p => (/^\d+\.\d+/.exec(p) || [p])[0];
 
+// 일정표 + 자동으로 찾은 패치(meta patch_extra: 새 본 패치와 공식 패치 노트의 추가 패치 날짜), 시작 순서대로
+function patchList(state) {
+  const extra = (state.extra || []).filter(e => !PATCHES.some(p => p.patch === e.patch));
+  return [...PATCHES, ...extra].sort((a, b) => a.from - b.from);
+}
+
 function patchForTime(ms, state) {
-  const last = PATCHES[PATCHES.length - 1];
+  const list = patchList(state);
+  const last = list[list.length - 1];
   if (ms >= last.from) {
     // 목록 이후 새 본 패치가 나왔으면(예: 18.6) 그 번호, 아니면 목록의 마지막 핫픽스
     return state.label !== 'unknown' && state.label !== basePatch(last.patch) ? state.label : last.patch;
   }
-  for (let i = PATCHES.length - 1; i >= 0; i--) if (ms >= PATCHES[i].from) return PATCHES[i].patch;
+  for (let i = list.length - 1; i >= 0; i--) if (ms >= list[i].from) return list[i].patch;
   return null; // 세트 18 이전 게임은 집계하지 않음
+}
+
+// 공식 패치 노트(한국어)의 "추가 패치 노트" 날짜들 → 핫픽스 시작 시각 (오래된 순). 없거나 못 읽으면 []
+// 예) 18.5 노트에 "10월 23일", "10월 28일" → 18.5b, 18.5c
+function hotfixDates(html, baseFrom) {
+  const s = html.replace(/\\u003c/g, '<').replace(/\\u003e/g, '>').replace(/\\"/g, '"');
+  const at = s.indexOf('patch-midpatch-updates');
+  if (at < 0) return [];
+  const year = new Date(baseFrom + 9 * 3600e3).getUTCFullYear();
+  const out = new Set();
+  for (const m of s.slice(at).matchAll(/<h\d[^>]*>\s*(\d{1,2})월\s*(\d{1,2})일\s*<\/h\d>/g)) {
+    const day = (y) => Date.parse(`${y}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}T06:00:00+09:00`);
+    let from = day(year);
+    if (from < baseFrom - 86400e3) from = day(year + 1); // 12월 패치의 1월 핫픽스
+    if (from > baseFrom) out.add(from);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+// 새 본 패치는 처음 알아챈 시각부터, 그 핫픽스는 패치 노트 날짜부터 패치로 기록 (meta patch_extra, patch_start:<패치>)
+async function findNewPatches(env, state, now) {
+  if (state.label === 'unknown') return [];
+  const list = patchList(state);
+  const stmts = [];
+  const add = (patch, from) => {
+    if (list.some(p => p.patch === patch)) return;
+    const e = { patch, from };
+    list.push(e);
+    state.extra = [...(state.extra || []), e];
+    stmts.push(setMeta(env, 'patch_start:' + patch, from));
+  };
+  add(state.label, now);
+  const base = list.find(p => p.patch === state.label);
+  try {
+    const res = await fetch(`https://teamfighttactics.leagueoflegends.com/ko-kr/news/game-updates/teamfight-tactics-patch-${state.label.replace('.', '-')}`);
+    if (res.ok) hotfixDates(await res.text(), base.from).forEach((from, i) => add(state.label + String.fromCharCode(98 + i), from));
+  } catch (e) { /* 패치 노트를 못 읽으면 핫픽스 없이 */ }
+  if (stmts.length) stmts.push(setMeta(env, 'patch_extra', JSON.stringify(state.extra)));
+  return stmts;
 }
 
 function patchDisplay(patch) {
@@ -190,9 +236,10 @@ function patchOf(version, fallback = 'unknown') {
 // 바뀔 때마다 TFT 패치를 하나씩 올리고, 새 세트가 나오면 "세트.1"로 다시 시작함.
 // 핫픽스(18.5b, 18.5c)는 Data Dragon 버전이 그대로라 같은 패치로 묶임.
 async function tftPatch(env) {
-  const [ddVersion, checked, label, set] = await Promise.all(
-    ['dd_version', 'dd_checked', 'tft_patch', 'tft_set'].map(k => getMeta(env, k)));
-  const state = { label: label || 'unknown', set: Number(set) || 0 };
+  const [ddVersion, checked, label, set, extra] = await Promise.all(
+    ['dd_version', 'dd_checked', 'tft_patch', 'tft_set', 'patch_extra'].map(k => getMeta(env, k)));
+  const state = { label: label || 'unknown', set: Number(set) || 0, extra: [] };
+  try { state.extra = JSON.parse(extra || '[]'); } catch (e) { /* 깨진 값이면 비움 */ }
   if (Date.now() - (Number(checked) || 0) < 3 * 3600e3) return state;
   try {
     const versions = await fetch('https://ddragon.leagueoflegends.com/api/versions.json').then(r => r.json());
@@ -209,6 +256,7 @@ async function tftPatch(env) {
       if (s && n) state.label = `${s}.${n + 1}`;
       stmts.push(setMeta(env, 'dd_version', latest), setMeta(env, 'tft_patch', state.label));
     }
+    stmts.push(...await findNewPatches(env, state, Date.now()));
     await env.DB.batch(stmts);
   } catch (e) { /* Data Dragon이 안 되면 지난 값 사용 */ }
   return state;
