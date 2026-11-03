@@ -225,7 +225,11 @@
   function loadChampInfo() {
     if (!champInfoPromise) {
       champInfoPromise = fetch((API || '') + '/champions.json').then(r => r.json())
-        .then(j => { champInfo = j.champions || {}; }).catch(() => {});
+        .then(j => {
+          champInfo = j.champions || {};
+          // 형태 이름은 붙여서 "럭스(지옥불)"
+          Object.values(champInfo).forEach(c => { if (c.name) c.name = c.name.replace(' (', '('); });
+        }).catch(() => {});
     }
     return champInfoPromise;
   }
@@ -1155,33 +1159,20 @@
     set('게임 수', d.games.toLocaleString());
   }
 
-  // 형태가 여러 개인 챔피언(럭스): 게임 기록에 거의 기본 럭스로 오는데, 가끔 "달빛 럭스"처럼 형태 이름으로 따로 와서
-  // 챔피언 순위에 4판짜리 줄이 따로 생김 → 형태 줄은 기본 챔피언 줄에 합침
-  function mergeForms(rows) {
-    const byKey = new Map(rows.map(r => [champKey(r.id), r]));
-    const out = [];
-    const merged = new Map();
-    rows.forEach(r => {
-      const key = champKey(r.id);
-      const base = [...byKey.keys()].find(b => b !== key && key.startsWith(b) && champInfo[b] && champInfo[key] &&
-        champInfo[key].name.startsWith(champInfo[b].name));
-      if (!base) { out.push(r); return; }
-      const into = byKey.get(base);
-      const m = merged.get(into) || { ...into };
-      ['games', 'place_sum', 'top4', 'wins', 'three_star'].forEach(c => { m[c] = (m[c] || 0) + (r[c] || 0); });
-      merged.set(into, m);
-    });
-    return out.map(r => merged.get(r) || r);
-  }
-
+  const CHAMP_MIN_GAMES = 50;
+  const hasForms = id => {
+    const key = champKey(id), c = champInfo[key];
+    return !!c && Object.keys(champInfo).some(k => k !== key && k.startsWith(key) && champInfo[k].name.startsWith(c.name + '('));
+  };
   function rowsFor(k) {
     const v = view[k], d = v.data;
     if (k === 'decks') noteStyles(d.rows);
-    let rows = (k === 'champs' ? mergeForms(d.rows) : d.rows).map(r => {
+    let rows = d.rows.map(r => {
       const o = { id: r.id, games: r.games, avg: r.place_sum / r.games, top4: r.top4 / r.games, win: r.wins / r.games };
       if (k === 'champs') {
-        const info = champ(r.id);
-        Object.assign(o, { name: info.name, img: info.img, cost: info.cost || 0, three: (r.three_star || 0) / r.games });
+        // 럭스 형태 줄(DA_18_Lux_Inferno …)은 "럭스(지옥불)"처럼 형태 이름으로, 그림은 기본 럭스 그림
+        const info = champ(r.id), form = champInfo[champKey(r.id)];
+        Object.assign(o, { name: form && form.name.includes('(') ? form.name : info.name, img: info.img, cost: info.cost || 0, three: (r.three_star || 0) / r.games });
       } else if (k === 'items' || k === 'augs') {
         const info = k === 'items' ? item(r.id) : augment(r.id);
         // 증강으로 받는 상징(…Augment)은 일반 상징과 이름이 같아서 "(증강)"을 붙여 구분
@@ -1206,6 +1197,10 @@
     const q = (v.q || '').trim();
     if (q && k === 'decks') rows = rows.filter(r => deckShownIds(r).some(id => searchHit(champSearchText(champ(id).name), q)));
     else if (q) rows = rows.filter(r => searchHit(k === 'items' ? itemSearchText(r.name) : k === 'champs' ? champSearchText(r.name) : r.name, q));
+    // 판 수가 너무 적은 줄(막 모이기 시작한 럭스 형태 등)은 등수가 들쭉날쭉해서 빼고 보여 줌
+    if (k === 'champs') rows = rows.filter(r => r.games >= CHAMP_MIN_GAMES);
+    // 형태가 여러 개인 챔피언(럭스)은 형태를 모르는 "그냥 럭스" 줄은 빼고 형태별 줄만
+    if (k === 'champs') rows = rows.filter(r => !hasForms(r.id));
     if (k === 'champs' && v.cost) rows = rows.filter(r => r.cost === v.cost);
     const dir = { avg: 1, top4: -1, win: -1, games: -1, three: -1 }[v.sort] || 1;
     rows.sort((a, b) => dir * (a[v.sort] - b[v.sort]) || (b.games - a.games));
@@ -1542,6 +1537,30 @@
     return best ? best.k : null;
   }
   const unitName = u => (u.variant && champInfo[u.variant] ? champInfo[u.variant].name : champ(u.id).name);
+  // 형태 챔피언 id(DA_18_Lux_Inferno)의 이름은 "럭스(지옥불)", 아니면 보통 이름
+  const champLabel = id => { const c = champInfo[champKey(id)]; return c && c.name.includes('(') ? c.name : champ(id).name; };
+  // 형태 챔피언 id → 기본 형태의 champInfo 열쇠 ("luxinferno" → "lux"), 형태가 아니면 null
+  const formBase = id => {
+    const key = champKey(id), c = champInfo[key];
+    if (!c || !c.name.includes('(')) return null;
+    return Object.keys(champInfo).find(k => k !== key && key.startsWith(k) && c.name.startsWith(champInfo[k].name + '(')) || null;
+  };
+  // 유물·아이템 추천 기록 { 챔피언 id: { games, place_sum, items } } 에서 형태별 줄을 기본 챔피언 줄에 합침
+  function mergeUnitForms(units) {
+    const ids = Object.keys(units), baseId = {};
+    ids.forEach(id => { if (!formBase(id)) baseId[champKey(id)] = id; });
+    const out = {};
+    ids.forEach(id => {
+      const b = formBase(id), to = (b && baseId[b]) || id, u = units[id];
+      const m = out[to] || (out[to] = { games: 0, place_sum: 0, items: [] });
+      m.games += u.games; m.place_sum += u.place_sum;
+      u.items.forEach(it => {
+        const x = m.items.find(y => y.id === it.id);
+        if (x) { x.n += it.n; x.place_sum += it.place_sum; } else m.items.push({ ...it });
+      });
+    });
+    return out;
+  }
 
   // 대체 챔피언: 이 덱 판의 15% 이상에 나왔지만 배치에는 없는 챔피언, 많이 나온 순 5명까지
   // (5%짜리까지 다 넣으면 10명 넘게 나와서 무엇을 바꿔 넣는지 알 수 없음)
@@ -2217,8 +2236,13 @@
   function renderArtifacts(k) {
     const cfg = AR_KINDS[k], v = arViews[k], isIt = cfg.isIt;
     const box = $(cfg.box), d = v.data;
+    // 다시 그릴 때(3신기 기록이 늦게 도착 등) 치던 검색창에 커서를 그대로 둠
+    const act = document.activeElement;
+    const refocus = act && box.contains(act) && act.matches('.ar-search') ? (act.classList.contains('ar-rsearch') ? '.ar-rsearch' : '.ar-search:not(.ar-rsearch)') : null;
     const units = d.units || {};
     const unitIds = Object.keys(units);
+    // 챔피언으로 보기는 럭스 형태별 기록을 "럭스" 하나로 합침 (아이템으로 보기는 "럭스(지옥불)"처럼 형태별 그대로)
+    const cunits = mergeUnitForms(units);
     if (!unitIds.length) { box.innerHTML = '<div class="state"><b>아직 ' + cfg.name + ' 기록이 없어요</b><span>게임이 더 모이면 보여 드릴게요.</span></div>'; return; }
     // 아이템마다: 전체 든 판 수와, 챔피언별 기록
     const arts = new Map();
@@ -2256,10 +2280,10 @@
         '<button type="button" class="em-kind" data-bkind="' + c + '" aria-pressed="' + v.bsel.has(c) + '">' + label + '</button>').join('') + '</div>' : '';
     if (champMode) {
       // 모든 챔피언을 코스트 → 이름 순으로. 아직 50판 넘는 기록이 없는 챔피언은 흐리게 (누르면 "아직 기록이 없어요")
-      // 아주 드물게 따로 기록된 형태(달빛 럭스 4판 등)는 20판 미만이라 뺌
-      const list = unitIds.filter(uid => units[uid].games >= 20)
-        .map(uid => ({ id: uid, info: champ(uid), cost: costOf(uid), games: units[uid].games,
-          ready: units[uid].items.some(it => isIt(it.id) && it.n >= ART_MIN) }))
+      // 20판 미만인 챔피언은 뺌
+      const list = Object.keys(cunits).filter(uid => cunits[uid].games >= 20)
+        .map(uid => ({ id: uid, info: champ(uid), cost: costOf(uid), games: cunits[uid].games,
+          ready: cunits[uid].items.some(it => isIt(it.id) && it.n >= ART_MIN) }))
         .filter(c => !q || searchHit(champSearchText(c.info.name), q))
         .sort((a, b) => a.cost - b.cost || a.info.name.localeCompare(b.info.name, 'ko'));
       h += '<div class="em-grid ar-grid">' + list.map(c =>
@@ -2329,8 +2353,8 @@
         return '<span class="ar-pair">' + img(o.img, 'ar-pair-ico', o.name) + '<span>' + esc(o.name) + '</span><small class="' + cls(p.avg) + '">' + p.avg.toFixed(2) + '등</small><small>' + p.n + '판</small></span>';
       }).join('') + '</div></div>';
     };
-    if (champMode && pick && units[pick]) {
-      const u = units[pick], info = champ(pick), base = u.place_sum / u.games;
+    if (champMode && pick && cunits[pick]) {
+      const u = cunits[pick], info = champ(pick), base = u.place_sum / u.games;
       const rows = u.items.filter(it => isIt(it.id)).map(it => ({ ...it, avg: avgOf(it), rate: it.n / u.games }));
       h += '<div class="panel" style="margin-top:14px"><div class="em-head">' + img(info.img, 'ar-champ big', info.name, '--cc:' + COST_VAR(costOf(pick))) +
         '<div><h2>' + esc(info.name) + '에게 어울리는 ' + cfg.name + '</h2><div class="hint">' + cfg.obj + ' 들었을 때 평균 등수가 좋은 순이에요.</div></div></div>' + rsearchHtml + bmodeHtml +
@@ -2348,7 +2372,7 @@
       h += '<div class="panel" style="margin-top:14px"><div class="em-head">' + img(info.img, 'em-ico big', info.name) +
         '<div><h2>' + esc(info.name) + '이(가) 어울리는 챔피언</h2><div class="hint">' + esc((info.desc || '').replace(/<[^>]+>/g, '').slice(0, 120)) + (info.desc ? ' · ' : '') + '이 아이템을 들었을 때 평균 등수가 좋은 챔피언 순이에요.</div></div></div>' + rsearchHtml + bmodeHtml +
         tiered(rows, (b, i) => {
-          const c = champ(b.unit);
+          const c = { ...champ(b.unit), name: champLabel(b.unit) };
           return '<div class="ar-row" data-s="' + esc(champSearchText(c.name)) + '"><div class="em-rank">' + (i + 1) + '</div>' +
             '<div class="ar-main" data-unit="' + esc(b.unit) + '">' + img(c.img, 'ar-champ', c.name, '--cc:' + COST_VAR(costOf(b.unit))) + '<div><b>' + esc(c.name) + '</b><small>' + costOf(b.unit) + '코스트 · 평소 평균 ' + b.base.toFixed(2) + '등</small></div></div>' +
             pairLine(b.unit, pick) + buildLine(b.unit, pick) + '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(b.avg) + '">' + b.avg.toFixed(2) + '등</b></div>' +
@@ -2372,16 +2396,28 @@
     });
     // 결과 목록 검색: 위와 같은 방식으로 줄만 숨김/표시 (순위 번호는 그대로)
     const rs = box.querySelector('.ar-rsearch');
+    // 검색하는 동안 목록 높이는 그대로 둠 (줄이 숨겨지며 페이지가 짧아져 화면이 위로 튀지 않게)
+    const list = rs && rs.closest('.panel').querySelector('.ar-list');
     const filterRows = () => {
       let shown = 0;
-      box.querySelectorAll('.ar-row').forEach(row => { const hit = searchHit(row.dataset.s || row.querySelector('.ar-main b').textContent, v.rq); row.hidden = !hit; if (hit) shown++; });
+      const rows = box.querySelectorAll('.ar-row');
+      if (list) { rows.forEach(row => { row.hidden = false; }); list.style.minHeight = ''; const nm = list.querySelector('.ar-rnone'); if (nm) nm.hidden = true; }
+      const full = list ? list.offsetHeight : 0;
+      rows.forEach(row => { const hit = searchHit(row.dataset.s || row.querySelector('.ar-main b').textContent, v.rq); row.hidden = !hit; if (hit) shown++; });
+      if (list && (v.rq || '').trim()) list.style.minHeight = full + 'px';
       const none = box.querySelector('.ar-rnone');
       if (none) none.hidden = shown > 0;
     };
     if (rs) {
-      rs.insertAdjacentHTML('afterend', '<div class="hint ar-rnone" hidden style="margin-top:10px">검색과 맞는 ' + (v.mode === 'champ' ? cfg.name : '챔피언') + '이 없어요.</div>');
+      // "없어요" 문구는 높이를 잡아 둔 목록 안에 넣어서 화면을 밀지 않게
+      const noneHtml = '<div class="hint ar-rnone" hidden style="margin-top:10px">검색과 맞는 ' + (v.mode === 'champ' ? cfg.name : '챔피언') + '이 없어요.</div>';
+      if (list) list.insertAdjacentHTML('afterbegin', noneHtml); else rs.insertAdjacentHTML('afterend', noneHtml);
       rs.addEventListener('input', () => { v.rq = rs.value; filterRows(); });
       filterRows();
+    }
+    if (refocus) {
+      const el = box.querySelector(refocus);
+      if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); }
     }
   }
 
