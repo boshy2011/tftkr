@@ -176,8 +176,9 @@ ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.game
   const builds = [...agg.get('18.5c').unitBuilds.values()];
   const ahri = builds.find(b => b.unit === 'TFT18_Ahri' && b.build === 'TFT_Item_BlueBuff|TFT_Item_JeweledGauntlet|TFT_Item_JeweledGauntlet');
   const radiant = builds.find(b => b.unit === 'TFT18_Ahri' && b.build.includes('Radiant'));
-  ok(builds.length === 3 && ahri && ahri.n === 2 && radiant && radiant.build === 'DA_BlueBuff_Radiant|TFT_Item_JeweledGauntlet|TFT_Item_JeweledGauntlet' && radiant.n === 2,
-    `3신기 집계 (같은 아이템 2개 그대로, 찬템 포함, 상징 섞인 보드 제외): ${JSON.stringify(builds)}`);
+  const emblem = builds.find(b => b.unit === 'TFT18_Ahri' && b.build.includes('Emblem'));
+  ok(builds.length === 4 && ahri && ahri.n === 2 && radiant && radiant.build === 'DA_BlueBuff_Radiant|TFT_Item_JeweledGauntlet|TFT_Item_JeweledGauntlet' && radiant.n === 2 && emblem && emblem.n === 4,
+    `3신기 집계 (같은 아이템 2개 그대로, 찬템·상징 포함): ${JSON.stringify(builds)}`);
   await w.save(env, agg, ['KR_8'], Date.now(), patchState, 'DIAMOND');
   // 아리 3신기는 2판씩이라 API에서 빠짐(5판 이상만). 세트 3신기는 앞 테스트 게임까지 쌓여 5판 넘음
   const byUnit = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&unit=TFT18_Sett'), env));
