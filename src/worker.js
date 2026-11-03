@@ -42,6 +42,15 @@ export default {
     } catch (e) {
       return json({ error: e.code || 'db_unavailable', message: e.message }, 503);
     }
+    // ?timing=1: 이 요청에서 실행한 쿼리마다 걸린 시간·받은 줄 수를 X-Query-Timing 머리글로 (속도 점검용, 평소에는 꺼짐)
+    const timings = url.searchParams.get('timing') === '1' ? [] : null;
+    if (timings) {
+      const real = db.env.DB, t0 = Date.now();
+      const wrap = st => ({ ...st, bind: (...p) => wrap(st.bind(...p)),
+        all: async () => { const s = Date.now(); const r = await st.all(); timings.push(`${s - t0}+${Date.now() - s}ms ${r.results.length}r ${st.sql.replace(/\s+/g, ' ').slice(0, 50)}`); return r; },
+        first: async () => { const s = Date.now(); const r = await st.first(); timings.push(`${s - t0}+${Date.now() - s}ms 1r ${st.sql.replace(/\s+/g, ' ').slice(0, 50)}`); return r; } });
+      db.env.DB = { ...real, prepare: sql => wrap(real.prepare(sql)) };
+    }
     try {
       let res;
       if (url.pathname === '/api/stats') res = await handle(() => stats(url, db.env));
@@ -53,6 +62,7 @@ export default {
       else if (url.pathname === '/api/status' && url.searchParams.get('explain') === '1') return await handle(() => explainProbe(db.env));
       else if (url.pathname === '/api/status') return await handle(() => status({ ...db.env, PROBE: url.searchParams.get('probe') === '1' }));
       else return json({ error: 'not_found' }, 404);
+      if (timings) { res = new Response(res.body, res); res.headers.set('X-Query-Timing', JSON.stringify(timings)); return res; }
       if (res.status === 200) memPut(url.pathname + url.search, await res.clone().text());
       return res;
     } finally {
@@ -560,6 +570,14 @@ const TRAIT_RATE = 0.2;   // 덱 판의 20% 이상에서 켜진 시너지까지 
 const TRAIT_MIN_GAMES = 10; // 시너지 집계가 이만큼 쌓이기 전에는 처음 본 보드의 시너지를 씀
 const DECK_SUM_COLS = ['games', 'place_sum', 'top4', 'wins', ...['lv7', 'lv8', 'lv9', 'lv10', 's1', 's2', 's3']];
 
+// 원래 덱 → 묶은 덱 짝(Map 또는 객체)을 SQL 안에서 쓰는 작은 표로: "(VALUES (원래, 묶은), …) AS g(raw, grp)".
+// 쿼리에서 JOIN 해서 DB 안에서 묶은 덱 단위로 합치면, 화면에 보낼 줄 수가 크게 줄어듦 (짝이 없으면 아무 줄도 안 나오는 표)
+function groupMapSql(pairs) {
+  const list = [...(pairs instanceof Map ? pairs : Object.entries(pairs))];
+  if (!list.length) return { sql: '(SELECT NULL::text AS raw, NULL::text AS grp WHERE false) AS g', args: [] };
+  return { sql: `(VALUES ${list.map(() => '(?, ?)').join(', ')}) AS g(raw, grp)`, args: list.flat() };
+}
+
 // 결과: rows = 묶은 덱 (판수 많은 순, 각 줄의 ids = 묶인 원래 덱들), of = 원래 덱 → 묶은 덱 이름
 async function deckGroups(env, patch, tiers, matches) {
   const key = `groups:${patch}:${tiers.join(',')}`;
@@ -569,12 +587,13 @@ async function deckGroups(env, patch, tiers, matches) {
   await fillDeckTraits(env, patch, all);
   const top = all.slice(0, GROUP_TOP);
   const core = new Map(top.map(r => [r.id, new Set()]));
-  const deckUnits = top.length ? (await env.DB
-    .prepare(`SELECT deck, unit, MAX(rarity) AS rarity, SUM(games) AS games, SUM(s3) AS s3 FROM t_deck_units
-      WHERE patch = ? AND tier IN (${inList(tiers)}) AND deck IN (${inList(top.map(r => r.id))}) GROUP BY deck, unit`)
-    .bind(patch, ...tiers, ...top.map(r => r.id)).all()).results : [];
-  const games = new Map(top.map(r => [r.id, r.games]));
-  deckUnits.forEach(u => { if (u.games >= games.get(u.deck) * CORE_RATE) core.get(u.deck).add(u.unit); });
+  // 덱마다 핵심 챔피언(그 덱 판의 CORE_RATE 이상에 나온 챔피언)만 DB에서 골라 받음 (덱 판수는 VALUES 표로 넘김)
+  const totals = groupMapSql(new Map(top.map(r => [r.id, String(r.games)])));
+  const coreRows = top.length ? (await env.DB
+    .prepare(`SELECT u.deck, u.unit FROM t_deck_units u JOIN ${totals.sql} ON g.raw = u.deck
+      WHERE u.patch = ? AND u.tier IN (${inList(tiers)}) GROUP BY u.deck, u.unit, g.grp HAVING SUM(u.games) >= CAST(g.grp AS numeric) * ${CORE_RATE}`)
+    .bind(...totals.args, patch, ...tiers).all()).results : [];
+  coreRows.forEach(u => core.get(u.deck).add(u.unit));
   // 판수 많은 덱부터: 앞서 만든 묶음 중 핵심 챔피언이 가장 많이 겹치는 곳에 넣고, 없으면 새 묶음
   const groups = [], groupOf = new Map();
   for (const r of top) {
@@ -595,14 +614,17 @@ async function deckGroups(env, patch, tiers, matches) {
       groupOf.set(r.id, g);
     }
   }
+  // 아래 쿼리들은 원래 덱을 DB 안에서 묶은 덱으로 바꿔 합친 뒤 받음 (받는 줄 수가 줄어 빨라짐)
+  const map = groupMapSql(new Map([...groupOf].map(([raw, g]) => [raw, g.row.id])));
+  const groupById = new Map(groups.map(g => [g.row.id, g]));
   // 묶은 덱마다 시너지별: 켜진 판 수와 인원 수별 판 수 → 보통 시너지(20% 이상 켜짐, 가장 흔한 인원 수, rate = 켜진 비율)
   const traitRows = top.length ? (await env.DB
-    .prepare(`SELECT deck, trait, n, MAX(style) AS style, SUM(games) AS games FROM t_deck_traits
-      WHERE patch = ? AND tier IN (${inList(tiers)}) AND deck IN (${inList(top.map(r => r.id))}) GROUP BY deck, trait, n`)
-    .bind(patch, ...tiers, ...top.map(r => r.id)).all()).results : [];
+    .prepare(`SELECT g.grp AS deck, t.trait, t.n, MAX(t.style) AS style, SUM(t.games) AS games FROM t_deck_traits t JOIN ${map.sql} ON g.raw = t.deck
+      WHERE t.patch = ? AND t.tier IN (${inList(tiers)}) GROUP BY g.grp, t.trait, t.n`)
+    .bind(...map.args, patch, ...tiers).all()).results : [];
   const traitAgg = new Map(); // group → trait → { total, byN: Map(n → { games, style }) }
   traitRows.forEach(r => {
-    const g = groupOf.get(r.deck);
+    const g = groupById.get(r.deck);
     const m = traitAgg.get(g) || traitAgg.set(g, new Map()).get(g);
     const t = m.get(r.trait) || m.set(r.trait, { total: 0, byN: new Map() }).get(r.trait);
     t.total += r.games;
@@ -622,25 +644,26 @@ async function deckGroups(env, patch, tiers, matches) {
     }).sort((a, b) => (b.style - a.style) || (b.n - a.n));
     if (typical.length) g.row.traits = JSON.stringify(typical);
   });
-  // 덱 판의 절반 이상에서 3성이었던 챔피언 (리롤덱이면 화면에 ★★★로 표시)
-  deckUnits.forEach(u => {
-    const g = groupOf.get(u.deck);
-    g.s3.set(u.unit, (g.s3.get(u.unit) || 0) + (u.s3 || 0));
-    g.ug.set(u.unit, (g.ug.get(u.unit) || 0) + (u.games || 0));
-    g.rarity.set(u.unit, Math.max(g.rarity.get(u.unit) || 0, u.rarity || 0));
+  // 묶은 덱마다 챔피언별 판 수·3성 판 수·단계 (덱 판의 절반 이상에서 3성이었던 챔피언은 리롤덱이면 화면에 ★★★로 표시)
+  (top.length ? (await env.DB
+    .prepare(`SELECT g.grp AS deck, u.unit, MAX(u.rarity) AS rarity, SUM(u.games) AS games, SUM(u.s3) AS s3 FROM t_deck_units u JOIN ${map.sql} ON g.raw = u.deck
+      WHERE u.patch = ? AND u.tier IN (${inList(tiers)}) GROUP BY g.grp, u.unit`)
+    .bind(...map.args, patch, ...tiers).all()).results : []).forEach(u => {
+    const g = groupById.get(u.deck);
+    g.s3.set(u.unit, u.s3 || 0);
+    g.ug.set(u.unit, u.games || 0);
+    g.rarity.set(u.unit, u.rarity || 0);
   });
-  // 덱에서 쓴 상징: 상징마다 든 판 수와, 챔피언별로 누가 들었는지
+  // 덱에서 쓴 상징: 상징마다 든 판 수와, 가장 많이 든 챔피언 (DB에서 묶은 덱·상징마다 한 줄만)
   const emblemRows = top.length ? (await env.DB
-    .prepare(`SELECT deck, unit, item, SUM(n) AS n FROM t_deck_unit_items
-      WHERE patch = ? AND tier IN (${inList(tiers)}) AND item LIKE '%Emblem%' AND deck IN (${inList(top.map(r => r.id))}) GROUP BY deck, unit, item`)
-    .bind(patch, ...tiers, ...top.map(r => r.id)).all()).results : [];
+    .prepare(`SELECT deck, item, unit, n, tot FROM (
+        SELECT x.*, (SUM(n) OVER (PARTITION BY deck, item))::bigint AS tot, ROW_NUMBER() OVER (PARTITION BY deck, item ORDER BY n DESC) AS rk
+        FROM (SELECT g.grp AS deck, u.unit, u.item, SUM(u.n) AS n FROM t_deck_unit_items u JOIN ${map.sql} ON g.raw = u.deck
+          WHERE u.patch = ? AND u.tier IN (${inList(tiers)}) AND u.item LIKE '%Emblem%' GROUP BY g.grp, u.unit, u.item) x) t WHERE rk = 1`)
+    .bind(...map.args, patch, ...tiers).all()).results : [];
   emblemRows.forEach(e => {
-    const g = groupOf.get(e.deck);
-    const m = g.em || (g.em = new Map());
-    const x = m.get(e.item) || { n: 0, by: new Map() };
-    x.n += e.n;
-    x.by.set(e.unit, (x.by.get(e.unit) || 0) + e.n);
-    m.set(e.item, x);
+    const g = groupById.get(e.deck);
+    (g.em || (g.em = new Map())).set(e.item, { n: e.tot, by: new Map([[e.unit, e.n]]) });
   });
   const rate = (n, of) => Math.round(n / of * 100) / 100;
   groups.forEach(g => {
@@ -700,66 +723,55 @@ async function emblems(url, env) {
     patch = ps[0] && ps[0].patch;
   }
   if (!patch) return json({ patch: null, emblems: [], decks: {} });
-  const rows = (await env.DB
-    .prepare(`SELECT item, deck, unit, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_unit_items
-      WHERE patch = ? AND tier IN (${inList(tiers)}) AND item LIKE '%Emblem%' GROUP BY item, deck, unit`)
-    .bind(patch, ...tiers).all()).results;
-  // 덱 순위와 같은 묶음으로 셈 (목록에 없는 아주 적게 나온 덱은 뺌)
+  // 덱 순위와 같은 묶음으로 셈 (목록에 없는 아주 적게 나온 덱은 뺌).
+  // 아래 쿼리들은 원래 덱을 DB 안에서 묶은 덱으로 바꿔 합친 뒤, 화면에 쓰는 줄만 받음 (예전엔 수만 줄을 받아 서버에서 합쳤음)
   const groups = await deckGroups(env, patch, tiers, await patchMatches(env, patch, tiers));
-  // 상징 → 덱 → 그 상징을 든 챔피언(holders: 든 판 수·그때 등수 합, 많이 든 순 3명)
+  const map = groupMapSql(groups.of);
+  // 상징 → 덱 → 그 상징을 든 챔피언(holders: 든 판 수·그때 등수 합, 많이 든 순 3명).
+  // 상징마다 많이 든 덱 40개까지 (여러 상징을 같이 고르면 겹치는 덱을 찾으므로 넉넉히). uses = 그 상징을 든 판 수 (모든 묶은 덱)
+  const rows = (await env.DB
+    .prepare(`WITH x AS (
+        SELECT u.item, g.grp, u.unit, SUM(u.n)::bigint AS n, SUM(u.place_sum)::bigint AS place_sum
+        FROM t_deck_unit_items u JOIN ${map.sql} ON g.raw = u.deck
+        WHERE u.patch = ? AND u.tier IN (${inList(tiers)}) AND u.item LIKE '%Emblem%' GROUP BY u.item, g.grp, u.unit),
+      d AS (
+        SELECT item, grp, SUM(n)::bigint AS dn, SUM(place_sum)::bigint AS dps,
+          ROW_NUMBER() OVER (PARTITION BY item ORDER BY SUM(n) DESC) AS dr, (SUM(SUM(n)) OVER (PARTITION BY item))::bigint AS uses
+        FROM x GROUP BY item, grp),
+      h AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY item, grp ORDER BY n DESC) AS hr FROM x)
+      SELECT h.item, h.grp AS deck, h.unit, h.n, h.place_sum, d.dn, d.dps, d.dr, d.uses
+      FROM h JOIN d ON d.item = h.item AND d.grp = h.grp WHERE d.dr <= 40 AND h.hr <= 3`)
+    .bind(...map.args, patch, ...tiers).all()).results;
   const byItem = new Map();
   for (const r of rows) {
-    const deckId = groups.of[r.deck];
-    if (!deckId) continue;
-    const e = byItem.get(r.item) || { id: r.item, uses: 0, decks: [], byDeck: new Map() };
-    e.uses += r.n;
-    let d = e.byDeck.get(deckId);
-    if (!d) { d = { deck: deckId, n: 0, place_sum: 0, holders: new Map() }; e.byDeck.set(deckId, d); e.decks.push(d); }
-    d.n += r.n;
-    d.place_sum += r.place_sum;
-    const h = d.holders.get(r.unit) || { unit: r.unit, n: 0, place_sum: 0 };
-    h.n += r.n;
-    h.place_sum += r.place_sum;
-    d.holders.set(r.unit, h);
+    const e = byItem.get(r.item) || { id: r.item, uses: r.uses, decks: [], byDeck: new Map() };
+    let d = e.byDeck.get(r.deck);
+    if (!d) { d = { deck: r.deck, n: r.dn, place_sum: r.dps, holders: [] }; e.byDeck.set(r.deck, d); e.decks.push(d); }
+    d.holders.push({ unit: r.unit, n: r.n, place_sum: r.place_sum });
     byItem.set(r.item, e);
   }
   for (const e of byItem.values()) {
     delete e.byDeck;
-    e.decks.forEach(d => { d.holders = [...d.holders.values()].sort((a, b) => b.n - a.n).slice(0, 3); });
+    e.decks.forEach(d => { d.holders.sort((a, b) => b.n - a.n); });
+    e.decks.sort((a, b) => b.n - a.n);
   }
-  // 상징마다 많이 든 덱 40개까지 (여러 상징을 같이 고르면 겹치는 덱을 찾으므로 넉넉히)
   const list = [...byItem.values()].sort((a, b) => b.uses - a.uses);
-  list.forEach(e => { e.decks = e.decks.sort((a, b) => b.n - a.n).slice(0, 40); });
   // 상징을 2개 이상 고를 때 쓸, 한 보드에 함께 든 상징 조합별 기록 (묶은 덱 기준으로 합침)
-  const combos = new Map(), comboHolders = new Map();
-  (await env.DB
-    .prepare(`SELECT deck, combo, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_emblem_sets
-      WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY deck, combo`)
-    .bind(patch, ...tiers).all()).results.forEach(r => {
-      const deckId = groups.of[r.deck];
-      if (!deckId) return;
-      const k = deckId + '\n' + r.combo;
-      const c = combos.get(k) || { deck: deckId, combo: r.combo, n: 0, place_sum: 0 };
-      c.n += r.n; c.place_sum += r.place_sum;
-      combos.set(k, c);
-    });
-  (await env.DB
-    // 1판짜리 줄이 대부분이라 DB에서 2판 이상만 읽음 (다 읽으면 수만 줄이 되어 서버 처리 한도를 넘김)
-    .prepare(`SELECT deck, combo, item, unit, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_emblem_set_units
-      WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY deck, combo, item, unit HAVING SUM(n) >= 2`)
-    .bind(patch, ...tiers).all()).results.forEach(r => {
-      const deckId = groups.of[r.deck];
-      if (!deckId) return;
-      const k = [deckId, r.combo, r.item, r.unit].join('\n');
-      const h = comboHolders.get(k) || { deck: deckId, combo: r.combo, item: r.item, unit: r.unit, n: 0, place_sum: 0 };
-      h.n += r.n; h.place_sum += r.place_sum;
-      comboHolders.set(k, h);
-    });
-  const used = new Set([...list.flatMap(e => e.decks.map(d => d.deck)), ...[...combos.values()].map(c => c.deck)]);
+  const combos = (await env.DB
+    .prepare(`SELECT g.grp AS deck, s.combo, SUM(s.n)::bigint AS n, SUM(s.place_sum)::bigint AS place_sum
+      FROM t_deck_emblem_sets s JOIN ${map.sql} ON g.raw = s.deck
+      WHERE s.patch = ? AND s.tier IN (${inList(tiers)}) GROUP BY g.grp, s.combo`)
+    .bind(...map.args, patch, ...tiers).all()).results;
+  // 1판짜리 줄이 대부분이라 원래 덱마다 2판 이상인 것만 모아서 합침 (다 읽으면 수만 줄이 되어 서버 처리 한도를 넘김)
+  const comboHolderList = (await env.DB
+    .prepare(`SELECT g.grp AS deck, r.combo, r.item, r.unit, SUM(r.n)::bigint AS n, SUM(r.place_sum)::bigint AS place_sum
+      FROM (SELECT deck, combo, item, unit, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_emblem_set_units
+        WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY deck, combo, item, unit HAVING SUM(n) >= 2) r
+      JOIN ${map.sql} ON g.raw = r.deck GROUP BY g.grp, r.combo, r.item, r.unit`)
+    .bind(patch, ...tiers, ...map.args).all()).results;
+  const used = new Set([...list.flatMap(e => e.decks.map(d => d.deck)), ...combos.map(c => c.deck)]);
   const decks = {};
   groups.rows.forEach(r => { if (used.has(r.id)) decks[r.id] = r; });
-  // 상징 2개 이상 조합을 누가 들었는지: 1판짜리 줄이 대부분(약 90%)이라 응답이 3MB를 넘어 서버 처리 한도를 넘김 → 2판 이상만
-  const comboHolderList = [...comboHolders.values()].filter(h => h.n >= 2);
   // 상징을 가장 많이 든 챔피언이 그 덱에서 많이 든 아이템 ID (상징 제외, 많이 든 순 3개):
   // 화면에서 "상징 포함 3템"을 바로 보여 주는 데 씀. 키 = 묶은 덱 + '|' + 챔피언. 필요한 짝만 보냄
   const want = new Set([...list.flatMap(e => e.decks.filter(d => d.holders[0]).map(d => d.deck + '|' + d.holders[0].unit)),
@@ -768,25 +780,22 @@ async function emblems(url, env) {
   const rawDecks = groups.rows.filter(r => used.has(r.id)).flatMap(r => r.ids || [r.id]);
   const holderItems = {};
   if (holderUnits.length && rawDecks.length) {
-    const acc = new Map();
+    // 필요한 묶은 덱 + 챔피언 짝(want)마다 많이 든 아이템 3개만 DB에서 골라 받음
+    // 키가 "묶은 덱|챔피언"이고 덱 이름에도 |가 있어서 마지막 | 로 나눔
+    const wantPairs = [...want].flatMap(k => { const i = k.lastIndexOf('|'); return [k.slice(0, i), k.slice(i + 1)]; });
+    const wantSql = `(VALUES ${[...want].map(() => '(?, ?)').join(', ')}) AS w(grp, unit)`;
     (await env.DB
-      .prepare(`SELECT deck, unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_unit_items
-        WHERE patch = ? AND tier IN (${inList(tiers)}) AND deck IN (${inList(rawDecks)}) AND unit IN (${inList(holderUnits)}) AND item NOT LIKE '%Emblem%'
-        GROUP BY deck, unit, item`)
-      .bind(patch, ...tiers, ...rawDecks, ...holderUnits).all()).results.forEach(r => {
-        const deckId = groups.of[r.deck];
-        if (!deckId) return;
-        const k = deckId + '|' + r.unit;
-        if (!want.has(k)) return;
-        const m = acc.get(k) || new Map();
-        const x = m.get(r.item) || { id: r.item, n: 0, place_sum: 0 };
-        x.n += r.n; x.place_sum += r.place_sum;
-        m.set(r.item, x);
-        acc.set(k, m);
+      .prepare(`SELECT deck, unit, item FROM (
+          SELECT g.grp AS deck, u.unit, u.item, ROW_NUMBER() OVER (PARTITION BY g.grp, u.unit ORDER BY SUM(u.n) DESC) AS rk
+          FROM t_deck_unit_items u JOIN ${map.sql} ON g.raw = u.deck JOIN ${wantSql} ON w.grp = g.grp AND w.unit = u.unit
+          WHERE u.patch = ? AND u.tier IN (${inList(tiers)}) AND u.deck IN (${inList(rawDecks)}) AND u.unit IN (${inList(holderUnits)}) AND u.item NOT LIKE '%Emblem%'
+          GROUP BY g.grp, u.unit, u.item) t WHERE rk <= 3 ORDER BY deck, unit, rk`)
+      .bind(...map.args, ...wantPairs, patch, ...tiers, ...rawDecks, ...holderUnits).all()).results.forEach(r => {
+        const k = r.deck + '|' + r.unit;
+        if (want.has(k)) (holderItems[k] = holderItems[k] || []).push(r.item);
       });
-    for (const [k, m] of acc) holderItems[k] = [...m.values()].sort((a, b) => b.n - a.n).slice(0, 3).map(x => x.id);
   }
-  return json({ patch, emblems: list, decks, combos: [...combos.values()], comboHolders: comboHolderList, holderItems }, 200, 120);
+  return json({ patch, emblems: list, decks, combos, comboHolders: comboHolderList, holderItems }, 200, 120);
 }
 
 /* ---------- 유물 추천 ---------- */
@@ -950,8 +959,11 @@ async function deck(url, env) {
     .bind(patch, ...deckIds, ...tiers, row.games).all()).results;
   if (units.length) {
     const items = (await env.DB
-      .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_deck_unit_items WHERE patch = ? AND deck IN (${inList(deckIds)}) AND tier IN (${inList(tiers)}) AND item NOT LIKE '%Emblem%' GROUP BY unit, item ORDER BY n DESC`)
-      .bind(patch, ...deckIds, ...tiers).all()).results;
+      // 챔피언마다 많이 든 5개만 DB에서 골라 받음
+      .prepare(`SELECT unit, item, n, place_sum FROM (SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum, ROW_NUMBER() OVER (PARTITION BY unit ORDER BY SUM(n) DESC) AS rk
+        FROM t_deck_unit_items WHERE patch = ? AND deck IN (${inList(deckIds)}) AND tier IN (${inList(tiers)}) AND unit IN (${inList(units.map(u => u.id))}) AND item NOT LIKE '%Emblem%' GROUP BY unit, item) t
+        WHERE rk <= 5 ORDER BY n DESC`)
+      .bind(patch, ...deckIds, ...tiers, ...units.map(u => u.id)).all()).results;
     units.forEach(u => { u.items = items.filter(i => i.unit === u.id).slice(0, 5).map(i => ({ id: i.item, n: i.n, place_sum: i.place_sum })); });
   }
   // 덱 판수가 적을 때 쓸, 덱과 상관없는 챔피언별 많이 든 아이템 5개 (이 덱에 나온 챔피언만)
@@ -959,8 +971,10 @@ async function deck(url, env) {
   const unitItems = {};
   if (ids.length) {
     const rows = (await env.DB
-      .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_items
-        WHERE patch = ? AND tier IN (${inList(tiers)}) AND unit IN (${inList(ids)}) AND item NOT LIKE '%Emblem%' GROUP BY unit, item ORDER BY n DESC`)
+      // 챔피언마다 많이 든 5개와 판 수 줄('')만 DB에서 골라 받음
+      .prepare(`SELECT unit, item, n, place_sum FROM (SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum, ROW_NUMBER() OVER (PARTITION BY unit, item = '' ORDER BY SUM(n) DESC) AS rk
+        FROM t_unit_items WHERE patch = ? AND tier IN (${inList(tiers)}) AND unit IN (${inList(ids)}) AND item NOT LIKE '%Emblem%' GROUP BY unit, item) t
+        WHERE rk <= 5 ORDER BY n DESC`)
       .bind(patch, ...tiers, ...ids).all()).results;
     // 아이템 이름 '' 줄 = 아이템 기록을 모은 뒤 그 챔피언이 나온 판 수 (사용률의 분모)
     for (const r of rows) {
