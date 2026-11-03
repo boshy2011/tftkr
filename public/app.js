@@ -2246,7 +2246,8 @@
     if (!unitIds.length) { box.innerHTML = '<div class="state"><b>아직 ' + cfg.name + ' 기록이 없어요</b><span>게임이 더 모이면 보여 드릴게요.</span></div>'; return; }
     // 아이템마다: 전체 든 판 수와, 챔피언별 기록
     const arts = new Map();
-    unitIds.forEach(uid => units[uid].items.forEach(it => {
+    // 아이템으로 보기는 럭스를 형태별로만: 형태를 모르는 "그냥 럭스" 기록은 뺌 (아이템 전체 든 판 수에서도)
+    unitIds.filter(uid => !hasForms(uid)).forEach(uid => units[uid].items.forEach(it => {
       if (!isIt(it.id)) return;
       const a = arts.get(it.id) || { id: it.id, uses: 0, by: [] };
       a.uses += it.n;
