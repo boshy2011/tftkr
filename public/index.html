@@ -676,6 +676,8 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .ar-top .em-kinds { margin: 0; }
 .ar-top .em-kind { --sc: var(--accent); }
 .ar-search { font: inherit; font-size: 14px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); min-width: 0; width: 200px; }
+.ar-rsearch { display: block; margin-top: 12px; width: 240px; }
+.ar-row[hidden] { display: none; }
 .ar-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 /* 유물·찬란한 아이템 이름은 줄여서 "…"로 자르지 않고 칸 안에서 줄바꿈해 다 보여 줌 */
 .ar-grid .em-btn span { white-space: normal; overflow: visible; text-overflow: clip; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.25; }
@@ -973,7 +975,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261103-263"></script>
+<script src="/app.js?v=20261103-269"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);

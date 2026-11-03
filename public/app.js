@@ -7,6 +7,138 @@
   const FALLBACK = {};
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // 한글 자판으로 칠 것을 영어 자판으로 친 검색어 → 한글 (qpdlrk → 베이가). 두벌식 자판 기준
+  const KEY_JAMO = { q: 'ㅂ', w: 'ㅈ', e: 'ㄷ', r: 'ㄱ', t: 'ㅅ', y: 'ㅛ', u: 'ㅕ', i: 'ㅑ', o: 'ㅐ', p: 'ㅔ', a: 'ㅁ', s: 'ㄴ', d: 'ㅇ', f: 'ㄹ', g: 'ㅎ',
+    h: 'ㅗ', j: 'ㅓ', k: 'ㅏ', l: 'ㅣ', z: 'ㅋ', x: 'ㅌ', c: 'ㅊ', v: 'ㅍ', b: 'ㅠ', n: 'ㅜ', m: 'ㅡ', Q: 'ㅃ', W: 'ㅉ', E: 'ㄸ', R: 'ㄲ', T: 'ㅆ', O: 'ㅒ', P: 'ㅖ' };
+  const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ', JUNG = 'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ';
+  const JONG = ['', 'ㄱ', 'ㄲ', 'ㄳ', 'ㄴ', 'ㄵ', 'ㄶ', 'ㄷ', 'ㄹ', 'ㄺ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ', 'ㄿ', 'ㅀ', 'ㅁ', 'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+  const VOWEL2 = { 'ㅗㅏ': 'ㅘ', 'ㅗㅐ': 'ㅙ', 'ㅗㅣ': 'ㅚ', 'ㅜㅓ': 'ㅝ', 'ㅜㅔ': 'ㅞ', 'ㅜㅣ': 'ㅟ', 'ㅡㅣ': 'ㅢ' };
+  const FINAL2 = { 'ㄱㅅ': 'ㄳ', 'ㄴㅈ': 'ㄵ', 'ㄴㅎ': 'ㄶ', 'ㄹㄱ': 'ㄺ', 'ㄹㅁ': 'ㄻ', 'ㄹㅂ': 'ㄼ', 'ㄹㅅ': 'ㄽ', 'ㄹㅌ': 'ㄾ', 'ㄹㅍ': 'ㄿ', 'ㄹㅎ': 'ㅀ', 'ㅂㅅ': 'ㅄ' };
+  function engToKor(s) {
+    let out = '', cho = '', jung = '', jong = '';
+    const flush = () => {
+      out += cho && jung ? String.fromCharCode(0xAC00 + (CHO.indexOf(cho) * 21 + JUNG.indexOf(jung)) * 28 + JONG.indexOf(jong)) : cho + jung + jong;
+      cho = jung = jong = '';
+    };
+    for (const ch of s) {
+      const c = KEY_JAMO[ch] || KEY_JAMO[ch.toLowerCase()];
+      if (!c) { flush(); out += ch; continue; }
+      if (JUNG.includes(c)) {
+        if (cho && !jung) jung = c;
+        else if (jung && !jong && VOWEL2[jung + c]) jung = VOWEL2[jung + c];
+        else if (jong) {
+          // 받침이 다음 글자의 첫소리로 넘어감 (겹받침이면 뒤 자음만)
+          const pair = Object.keys(FINAL2).find(k => FINAL2[k] === jong);
+          const next = pair ? pair[1] : jong;
+          jong = pair ? pair[0] : '';
+          flush();
+          cho = next; jung = c;
+        } else { flush(); jung = c; }
+      } else if (cho && jung && !jong && JONG.includes(c)) jong = c;
+      else if (jong && FINAL2[jong + c]) jong = FINAL2[jong + c];
+      else { flush(); cho = c; }
+    }
+    flush();
+    return out;
+  }
+  // 아이템 줄임말 (검색에 같이 씀). 찬란한 아이템은 앞에 '찬'을 붙여도 찾음: 찬블루, 찬구인수
+  const ITEM_ALIASES = {
+    '거인 학살자': '거학',
+    '거인의 결의': '거결',
+    '공허의 지팡이': '공지 보이드 마깍 마깎 스태틱',
+    '굳건한 심장': '굳심',
+    '덤불 조끼': '덤조',
+    '도적의 장갑': '도장',
+    '라바돈의 죽음모자': '라죽모 데켑 대캡 데캡 대켑 데스켑 대스캡 데스캡 대스켑',
+    '마법공학 총검': '총검',
+    '모렐로노미콘': '모렐 모렐로',
+    '무한의 대검': '인피 무대',
+    '밤의 끝자락': '밤끝',
+    '보석 건틀릿': '보건',
+    '붉은 덩굴정령': '레드',
+    '쇼진의 창': '쇼진',
+    '수호자의 맹세': '수맹 수멩',
+    '스테락의 도전': '스테락 스태락',
+    '용의 발톱': '용발',
+    '이온 충격기': '마깍 마깎',
+    '저녁갑주': '저갑 갑주 방깍 방깎',
+    '적응형 투구': '적투',
+    '정령의 형상': '형상 구원',
+    '정의의 손길': '정손',
+    '죽음의 검': '죽검',
+    '최후의 속삭임': '라위 방깍 방깎',
+    '크라운가드': '크가',
+    '크라켄의 분노': '크라켄',
+    '타격대의 철퇴': '타격대 방파',
+    '태양불꽃 망토': '태불망 치감',
+    '푸른 파수꾼': '블루',
+    '피바라기': '피바',
+    // 유물
+    '새벽심장': '새심',
+    '라이트실드 문장': '라실문',
+    '역병의 보석': '역보',
+    '고속 연사포': '고연포',
+    '생선대가리': '생대',
+    '방한장갑': '방장',
+    '마법사의 최후': '마최',
+    '추적자의 팔목 보호대': '추팔보',
+    '거물의 갑옷': '거갑',
+    '황금 징수의 총': '징총',
+    '황혼의 방패': '황방',
+    '새벽의 방패': '새방',
+    '무한한 삼위일체': '트포',
+    '도박꾼의 칼날': '도칼',
+    '거대한 히드라': '거드라',
+  };
+  function itemSearchText(name) {
+    const base = String(name || '').replace(/^찬란한\s*/, '');
+    // 줄임말 표는 띄어쓰기와 상관없이 찾음 (방한 장갑 = 방한장갑)
+    const key = Object.keys(ITEM_ALIASES).find(k => k.replace(/\s+/g, '') === base.replace(/\s+/g, ''));
+    const words = (key ? ITEM_ALIASES[key] : '').split(' ').filter(Boolean);
+    return base === name ? [name, ...words].join(' ') : [name, '찬' + base, ...words, ...words.map(w => '찬' + w)].join(' ');
+  }
+  // 챔피언 줄임말 (검색에 같이 씀). 키는 띄어쓰기 없이
+  const CHAMP_ALIASES = {
+    '파수꾼': '감시자', '심술두꺼비': '심두', '어스름늑대': '늑구', '워윅': '늑구', '케이틀린': '케틀', '마스터이': '마이',
+    '트리스타나': '트타 트리', '덩굴정령': '덩정 덩구리', '드레이븐': '드븐', '마오카이': '마카오이',
+  };
+  const champSearchText = name => [name, CHAMP_ALIASES[String(name || '').replace(/\s+/g, '')] || ''].join(' ');
+  // ㅔ·ㅐ(ㅖ·ㅒ, ㅞ·ㅙ)는 헷갈려 쓰는 경우가 많아 같은 글자로 봄: 엘리스 = 앨리스
+  const VOWEL_SAME = { 1: 5, 3: 7, 10: 15 };
+  const sameVowel = s => s.replace(/[가-힣ㅐㅒㅙ]/g, ch => {
+    if (ch === 'ㅐ') return 'ㅔ';
+    if (ch === 'ㅒ') return 'ㅖ';
+    if (ch === 'ㅙ') return 'ㅞ';
+    const i = ch.charCodeAt(0) - 0xAC00, jung = Math.floor(i % 588 / 28);
+    return VOWEL_SAME[jung] ? String.fromCharCode(ch.charCodeAt(0) + (VOWEL_SAME[jung] - jung) * 28) : ch;
+  });
+  // 검색: 띄어쓰기는 무시하고, 영어 자판으로 친 한글(qpdlrk)도 찾음. 마지막 받침은 다음 글자 첫소리일 수 있어서(qpdlr → 베익/베이) 빼고도 찾음
+  function searchHit(text, q) {
+    const norm = x => sameVowel(String(x || '').toLowerCase().replace(/\s+/g, ''));
+    const query = String(q || '').trim();
+    if (!query) return true;
+    const t = norm(text), tries = [norm(query)];
+    if (/[a-z]/i.test(query)) {
+      const kor = sameVowel(engToKor(query.replace(/\s+/g, '')));
+      tries.push(kor);
+      const last = kor.charCodeAt(kor.length - 1) - 0xAC00;
+      if (last >= 0 && last < 11172 && last % 28) tries.push(kor.slice(0, -1) + String.fromCharCode(0xAC00 + last - last % 28));
+    }
+    // 마지막 글자에 받침이 아직 없으면(치는 중) 받침이 있는 같은 글자도 맞음: 타리 → 타릭
+    const hit = x => {
+      if (t.includes(x)) return true;
+      const last = x.charCodeAt(x.length - 1) - 0xAC00;
+      if (!(last >= 0 && last < 11172 && last % 28 === 0)) return false;
+      const head = x.slice(0, -1);
+      for (let p = t.indexOf(head); p >= 0 && p + head.length < t.length; p = t.indexOf(head, p + 1)) {
+        const c = t.charCodeAt(p + head.length) - 0xAC00;
+        if (c >= 0 && c < 11172 && c - c % 28 === last) return true;
+      }
+      return false;
+    };
+    return tries.some(x => x && hit(x));
+  }
   function load(key, fallback) {
     try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
   }
@@ -1071,9 +1203,9 @@
     });
     if (k === 'items') rows = rows.filter(r => { const c = itemCat(r.id); return c && (v.cat === 'all' || c === v.cat); });
     // 덱은 챔피언 이름으로 찾음: 그 챔피언이 덱 그림에 들어 있는 덱을 모두 보여 줌
-    const q = (v.q || '').trim().toLowerCase().replace(/s+/g, '');
-    if (q && k === 'decks') rows = rows.filter(r => deckShownIds(r).some(id => champ(id).name.toLowerCase().replace(/s+/g, '').includes(q)));
-    else if (q) rows = rows.filter(r => r.name.toLowerCase().replace(/s+/g, '').includes(q));
+    const q = (v.q || '').trim();
+    if (q && k === 'decks') rows = rows.filter(r => deckShownIds(r).some(id => searchHit(champSearchText(champ(id).name), q)));
+    else if (q) rows = rows.filter(r => searchHit(k === 'items' ? itemSearchText(r.name) : k === 'champs' ? champSearchText(r.name) : r.name, q));
     if (k === 'champs' && v.cost) rows = rows.filter(r => r.cost === v.cost);
     const dir = { avg: 1, top4: -1, win: -1, games: -1, three: -1 }[v.sort] || 1;
     rows.sort((a, b) => dir * (a[v.sort] - b[v.sort]) || (b.games - a.games));
@@ -1637,9 +1769,9 @@
   }
 
   function renderAugList() {
-    const q = augView.q.trim().toLowerCase();
+    const q = augView.q.trim();
     const list = augView.data.augments.filter(a =>
-      (!augView.tier || a.tier === augView.tier) && (!q || (a.name + ' ' + a.desc).toLowerCase().includes(q)));
+      (!augView.tier || a.tier === augView.tier) && (!q || searchHit(a.name + ' ' + a.desc, q)));
     let h = '';
     AUG_TIERS.forEach(([t, label]) => {
       const items = list.filter(a => a.tier === t);
@@ -1687,9 +1819,9 @@
     }));
   }
   function renderWispList() {
-    const q = wispView.q.trim().toLowerCase();
+    const q = wispView.q.trim();
     const text = w => [w.name, (w.base || {}).desc, (w.upgrade || {}).desc, (w.prismatic || {}).desc].join(' ').toLowerCase();
-    const list = wispView.data.wisps.filter(w => (wispView.only === 'all' || w.prismatic) && (!q || text(w).includes(q)));
+    const list = wispView.data.wisps.filter(w => (wispView.only === 'all' || w.prismatic) && (!q || searchHit(text(w), q)));
     // 강화판 설명이 일반판과 같으면 따로 적지 않음
     const line = (label, cls, v, prev) => v && v.desc && v.desc !== (prev || {}).desc
       ? '<p class="wisp-v ' + cls + '"><span>' + label + '</span>' + esc(v.desc).replace(/\n/g, '<br>') + '</p>' : '';
@@ -2105,7 +2237,7 @@
       if (!list.length) return '<div class="hint ar-note">' + emptyMsg + '</div>';
       return '<div class="ar-list" style="margin-top:12px">' + list.map(rowHtml).join('') + '</div>';
     }
-    const q = v.q.trim().toLowerCase();
+    const q = v.q.trim();
     const champMode = v.mode === 'champ';
 
     // 위 칸: 보기 방식 + 검색 + 고를 목록
@@ -2114,6 +2246,8 @@
         '<button type="button" class="em-kind" data-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + label + '</button>').join('') + '</div>' +
       '<input class="ar-search" type="search" placeholder="' + (champMode ? '챔피언' : cfg.name) + ' 이름 검색" value="' + esc(v.q) + '" aria-label="검색">' +
       '<span class="sv-info" style="margin:0">패치 ' + esc(d.patch) + '</span></div>';
+    // 결과 칸 제목 아래: 결과 목록 검색 (아이템으로 볼 때는 챔피언 이름, 챔피언으로 볼 때는 아이템 이름)
+    const rsearchHtml = '<input class="ar-search ar-rsearch" type="search" placeholder="' + (champMode ? cfg.name : '챔피언') + ' 이름 검색" value="' + esc(v.rq || '') + '" aria-label="결과 검색">';
     // 결과 칸 제목 아래: 3신기에 넣을 종류 버튼 (여러 개 고를 수 있음, 다시 누르면 뺌)
     v.bsel = v.bsel || new Set();
     const bmodeHtml = cfg.builds ? '<div class="em-kinds ar-bmode" role="group" aria-label="3신기에 넣을 종류"><span>추천 3신기</span>' +
@@ -2125,10 +2259,10 @@
       const list = unitIds.filter(uid => units[uid].games >= 20)
         .map(uid => ({ id: uid, info: champ(uid), cost: costOf(uid), games: units[uid].games,
           ready: units[uid].items.some(it => isIt(it.id) && it.n >= ART_MIN) }))
-        .filter(c => !q || c.info.name.toLowerCase().includes(q))
+        .filter(c => !q || searchHit(champSearchText(c.info.name), q))
         .sort((a, b) => a.cost - b.cost || a.info.name.localeCompare(b.info.name, 'ko'));
       h += '<div class="em-grid ar-grid">' + list.map(c =>
-        '<button type="button" class="em-btn' + (c.ready ? '' : ' thin') + '" data-pick="' + esc(c.id) + '" aria-pressed="' + (v.pick === c.id) + '"' +
+        '<button type="button" class="em-btn' + (c.ready ? '' : ' thin') + '" data-pick="' + esc(c.id) + '" data-s="' + esc(champSearchText(c.info.name)) + '" aria-pressed="' + (v.pick === c.id) + '"' +
           (c.ready ? '' : ' title="아직 ' + ART_MIN + '판 넘게 모인 ' + cfg.name + ' 기록이 없어요"') + '>' +
           img(c.info.img, 'ar-champ', c.info.name, '--cc:' + COST_VAR(c.cost)) + '<span>' + esc(c.info.name) + '</span><small>' + c.cost + '코</small></button>').join('') + '</div>';
       if (!list.length) h += '<div class="hint">맞는 챔피언이 없어요.</div>';
@@ -2138,10 +2272,10 @@
       // byName: 아이템 추천(일반·찬템)은 가나다순, 유물은 많이 쓴 순
       const label = n => cfg.short ? cfg.short(n) : n;
       const list = [...arts.values()].map(a => ({ ...a, info: item(a.id) }))
-        .filter(a => !q || a.info.name.toLowerCase().includes(q))
+        .filter(a => !q || searchHit(itemSearchText(a.info.name), q))
         .sort(cfg.byName ? (a, b) => label(a.info.name).localeCompare(label(b.info.name), 'ko') : (a, b) => b.uses - a.uses);
       h += '<div class="em-grid ar-grid">' + list.map(a =>
-        '<button type="button" class="em-btn" data-pick="' + esc(a.id) + '" aria-pressed="' + (v.pick === a.id) + '">' +
+        '<button type="button" class="em-btn" data-pick="' + esc(a.id) + '" data-s="' + esc(itemSearchText(a.info.name)) + '" aria-pressed="' + (v.pick === a.id) + '">' +
           img(a.info.img, 'em-ico', a.info.name) + '<span title="' + esc(a.info.name) + '">' + esc(label(a.info.name)) + '</span><small title="' + a.uses.toLocaleString() + '회">' + shortCount(a.uses) + '회</small></button>').join('') + '</div>';
       if (!list.length) h += '<div class="hint">맞는 ' + cfg.name + '이 없어요.</div>';
     }
@@ -2198,10 +2332,10 @@
       const u = units[pick], info = champ(pick), base = u.place_sum / u.games;
       const rows = u.items.filter(it => isIt(it.id)).map(it => ({ ...it, avg: avgOf(it), rate: it.n / u.games }));
       h += '<div class="panel" style="margin-top:14px"><div class="em-head">' + img(info.img, 'ar-champ big', info.name, '--cc:' + COST_VAR(costOf(pick))) +
-        '<div><h2>' + esc(info.name) + '에게 어울리는 ' + cfg.name + '</h2><div class="hint">' + cfg.obj + ' 들었을 때 평균 등수가 좋은 순이에요.</div></div></div>' + bmodeHtml +
+        '<div><h2>' + esc(info.name) + '에게 어울리는 ' + cfg.name + '</h2><div class="hint">' + cfg.obj + ' 들었을 때 평균 등수가 좋은 순이에요.</div></div></div>' + rsearchHtml + bmodeHtml +
         tiered(rows, (r, i) => {
           const it = item(r.id);
-          return '<div class="ar-row"><div class="em-rank">' + (i + 1) + '</div>' +
+          return '<div class="ar-row" data-s="' + esc(itemSearchText(it.name)) + '"><div class="em-rank">' + (i + 1) + '</div>' +
             '<div class="ar-main">' + img(it.img, 'em-ico', it.name) + '<div><b>' + esc(it.name) + '</b><small>' + esc((it.desc || '').replace(/<[^>]+>/g, '').slice(0, 80)) + '</small></div></div>' +
             pairLine(pick, r.id) + buildLine(pick, r.id) + '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(r.avg) + '">' + r.avg.toFixed(2) + '등</b></div>' +
               '<div><small>판수</small><b>' + r.n.toLocaleString() + '판</b></div></div></div>';
@@ -2211,10 +2345,10 @@
       const a = arts.get(pick), info = item(a.id);
       const rows = a.by.map(b => ({ ...b, avg: avgOf(b), rate: b.n / b.games }));
       h += '<div class="panel" style="margin-top:14px"><div class="em-head">' + img(info.img, 'em-ico big', info.name) +
-        '<div><h2>' + esc(info.name) + '이(가) 어울리는 챔피언</h2><div class="hint">' + esc((info.desc || '').replace(/<[^>]+>/g, '').slice(0, 120)) + (info.desc ? ' · ' : '') + '이 아이템을 들었을 때 평균 등수가 좋은 챔피언 순이에요.</div></div></div>' + bmodeHtml +
+        '<div><h2>' + esc(info.name) + '이(가) 어울리는 챔피언</h2><div class="hint">' + esc((info.desc || '').replace(/<[^>]+>/g, '').slice(0, 120)) + (info.desc ? ' · ' : '') + '이 아이템을 들었을 때 평균 등수가 좋은 챔피언 순이에요.</div></div></div>' + rsearchHtml + bmodeHtml +
         tiered(rows, (b, i) => {
           const c = champ(b.unit);
-          return '<div class="ar-row"><div class="em-rank">' + (i + 1) + '</div>' +
+          return '<div class="ar-row" data-s="' + esc(champSearchText(c.name)) + '"><div class="em-rank">' + (i + 1) + '</div>' +
             '<div class="ar-main" data-unit="' + esc(b.unit) + '">' + img(c.img, 'ar-champ', c.name, '--cc:' + COST_VAR(costOf(b.unit))) + '<div><b>' + esc(c.name) + '</b><small>' + costOf(b.unit) + '코스트 · 평소 평균 ' + b.base.toFixed(2) + '등</small></div></div>' +
             pairLine(b.unit, pick) + buildLine(b.unit, pick) + '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(b.avg) + '">' + b.avg.toFixed(2) + '등</b></div>' +
               '<div><small>판수</small><b>' + b.n.toLocaleString() + '판</b></div></div></div>';
@@ -2226,16 +2360,28 @@
     box.innerHTML = h;
 
     const rerender = () => { const y = window.scrollY; renderArtifacts(k); window.scrollTo(0, y); };
-    box.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => { v.mode = b.dataset.mode; v.pick = null; v.q = ''; rerender(); }));
+    box.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => { v.mode = b.dataset.mode; v.pick = null; v.q = ''; v.rq = ''; rerender(); }));
     box.querySelectorAll('[data-bkind]').forEach(b => b.addEventListener('click', () => { const c = b.dataset.bkind; if (v.bsel.has(c)) v.bsel.delete(c); else v.bsel.add(c); rerender(); }));
     box.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => { v.pick = v.pick === b.dataset.pick ? null : b.dataset.pick; rerender(); }));
     const s = box.querySelector('.ar-search');
     s.addEventListener('input', () => {
       v.q = s.value;
       // 검색어를 칠 때마다 전체를 다시 그리면 입력 칸이 새로 만들어져 커서가 사라지므로, 목록 버튼만 숨김/표시
-      const qq = s.value.trim().toLowerCase();
-      box.querySelectorAll('[data-pick]').forEach(b => { b.hidden = !!qq && !b.querySelector('span').textContent.toLowerCase().includes(qq); });
+      box.querySelectorAll('[data-pick]').forEach(b => { b.hidden = !searchHit(b.dataset.s || b.querySelector('span').textContent, s.value); });
     });
+    // 결과 목록 검색: 위와 같은 방식으로 줄만 숨김/표시 (순위 번호는 그대로)
+    const rs = box.querySelector('.ar-rsearch');
+    const filterRows = () => {
+      let shown = 0;
+      box.querySelectorAll('.ar-row').forEach(row => { const hit = searchHit(row.dataset.s || row.querySelector('.ar-main b').textContent, v.rq); row.hidden = !hit; if (hit) shown++; });
+      const none = box.querySelector('.ar-rnone');
+      if (none) none.hidden = shown > 0;
+    };
+    if (rs) {
+      rs.insertAdjacentHTML('afterend', '<div class="hint ar-rnone" hidden style="margin-top:10px">검색과 맞는 ' + (v.mode === 'champ' ? cfg.name : '챔피언') + '이 없어요.</div>');
+      rs.addEventListener('input', () => { v.rq = rs.value; filterRows(); });
+      filterRows();
+    }
   }
 
   /* ---------- 페이지 이동 시 호출 ---------- */
