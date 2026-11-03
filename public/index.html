@@ -8,7 +8,8 @@
   // 화면을 그리기 전에 주소로 어느 페이지인지 정해 둠 → 다른 메뉴로 들어올 때 전적검색 화면이 잠깐 보이지 않게
   // (아래 route()와 같은 규칙. 페이지를 실제로 바꾸는 건 route())
   (function () {
-    var p = ["home","player","decks","champs","emblems","artifacts","radiant","augs","wisps"], n = location.pathname.slice(1).split('/')[0] || 'home';
+    var p = ["home","player","decks","champs","emblems","artifacts","augs","wisps","itemrec"], n = location.pathname.slice(1).split('/')[0] || 'home';
+    if (n === 'radiant') n = 'itemrec'; // 찬란한 아이템 추천은 아이템 추천의 탭으로 합쳤음
     if (p.indexOf(n) < 0 || location.hash.length > 1) n = 'home';
     document.documentElement.setAttribute('data-page', n);
   })();
@@ -24,18 +25,18 @@ html[data-page="decks"] #page-decks,
 html[data-page="champs"] #page-champs,
 html[data-page="emblems"] #page-emblems,
 html[data-page="artifacts"] #page-artifacts,
-html[data-page="radiant"] #page-radiant,
 html[data-page="augs"] #page-augs,
-html[data-page="wisps"] #page-wisps { display: block !important; }
+html[data-page="wisps"] #page-wisps,
+html[data-page="itemrec"] #page-itemrec { display: block !important; }
 html[data-page]:not([data-page="home"]) #page-home,
 html[data-page]:not([data-page="player"]) #page-player,
 html[data-page]:not([data-page="decks"]) #page-decks,
 html[data-page]:not([data-page="champs"]) #page-champs,
 html[data-page]:not([data-page="emblems"]) #page-emblems,
 html[data-page]:not([data-page="artifacts"]) #page-artifacts,
-html[data-page]:not([data-page="radiant"]) #page-radiant,
 html[data-page]:not([data-page="augs"]) #page-augs,
-html[data-page]:not([data-page="wisps"]) #page-wisps { display: none !important; }
+html[data-page]:not([data-page="wisps"]) #page-wisps,
+html[data-page]:not([data-page="itemrec"]) #page-itemrec { display: none !important; }
 /* 사이트 구조: 고정 상단 메뉴 → 페이지(홈 / 도구 4개 / 설정) → 푸터. 주소 끝 #이름 으로 페이지 이동. */
 :root {
   --bg: #eef1f6;
@@ -657,6 +658,10 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 /* 상징 추천: 덱 종류 필터 (전체·리롤·8렙·9렙) */
 .em-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 2px; }
 .em-kind { font: inherit; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--muted); cursor: pointer; }
+.ir-tabs { margin: 0 0 12px; }
+.ar-bmode { align-items: center; margin: 10px 0 0; }
+.ar-bmode > span { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 2px; }
+.ir-tabs .em-kind { font-size: 14px; padding: 7px 16px; }
 .em-kind small { font-family: var(--mono); font-size: 11px; font-weight: 400; }
 .em-kind.reroll { --sc: var(--t2); }
 .em-kind.l8 { --sc: var(--t4); }
@@ -674,18 +679,20 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .ar-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 /* 유물·찬란한 아이템 이름은 줄여서 "…"로 자르지 않고 칸 안에서 줄바꿈해 다 보여 줌 */
 .ar-grid .em-btn span { white-space: normal; overflow: visible; text-overflow: clip; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.25; }
+/* 이름은 두 줄까지 (넘으면 …) */
+.ar-grid .em-btn span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .ar-grid .em-btn small { flex: none; white-space: nowrap; }
 .ar-grid .em-btn.thin:not([aria-pressed="true"]) { opacity: 0.5; }
 .ar-champ { width: 30px; height: 30px; border-radius: 999px; border: 2px solid var(--cc); object-fit: cover; flex: none; }
 .ar-champ.big { width: 48px; height: 48px; }
 .ar-list { display: flex; flex-direction: column; }
-.ar-row { display: grid; grid-template-columns: 28px minmax(150px, 0.6fr) minmax(0, 1.8fr) auto; gap: 8px 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.ar-row { display: grid; grid-template-columns: 28px minmax(150px, 0.6fr) minmax(0, 1.8fr) 170px; gap: 8px 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
 .ar-row .em-rank { font-family: var(--mono); color: var(--muted); font-size: 13px; }
 .ar-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ar-main b { font-size: 14px; }
 .ar-main .em-ico { width: 34px; height: 34px; border-radius: 8px; }
 .ar-main small { display: block; font-size: 12px; color: var(--muted); font-weight: 400; }
-.ar-stats { display: flex; gap: 14px; text-align: right; }
+.ar-stats { display: flex; gap: 14px; text-align: right; justify-content: flex-end; }
 .ar-stats > div { display: flex; flex-direction: column; gap: 1px; }
 .ar-stats small { font-size: 11px; color: var(--muted); }
 .ar-stats b { font-family: var(--mono); font-size: 15px; }
@@ -702,6 +709,8 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
 .ar-pair small.good { color: var(--good); }
 .ar-pair small.bad { color: var(--bad); }
 .ar-pair-ico { width: 20px; height: 20px; border-radius: 5px; }
+.ar-build { gap: 2px; padding-left: 3px; }
+.ar-build small:first-of-type { margin-left: 4px; }
 .ar-group { margin: 14px 0 2px; font-size: 13px; font-weight: 700; color: var(--ink); }
 .ar-group small { font-weight: 400; font-size: 12px; margin-left: 6px; }
 @media (max-width: 640px) {
@@ -878,7 +887,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
       <a href="/" data-page="home">전적검색</a>
       <a href="/emblems" data-page="emblems">상징 추천</a>
       <a href="/artifacts" data-page="artifacts">유물 추천</a>
-      <a href="/radiant" data-page="radiant">찬란한 아이템 추천</a>
+      <a href="/itemrec" data-page="itemrec">아이템 추천</a>
       <a href="/decks" data-page="decks">덱 순위</a>
       <a href="/champs" data-page="champs">챔피언 순위</a>
       <a href="/augs" data-page="augs">증강</a>
@@ -931,9 +940,12 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
       <div class="page-head"><h1>유물 추천</h1><p>챔피언을 고르면 랭커들이 그 챔피언에게 실제로 준 유물을 성적 순으로, 유물을 고르면 그 유물이 잘 맞는 챔피언을 보여 줘요.</p></div>
       <div class="stats-view" id="sv-artifacts"></div>
     </section>
-    <section id="page-radiant" hidden>
-      <div class="page-head"><h1>찬란한 아이템 추천</h1><p>챔피언을 고르면 랭커들이 그 챔피언에게 실제로 준 찬란한 아이템을 성적 순으로, 찬란한 아이템을 고르면 그 아이템이 잘 맞는 챔피언을 보여 줘요.</p></div>
-      <div class="stats-view" id="sv-radiant"></div>
+    <section id="page-itemrec" hidden>
+      <div class="page-head"><h1>아이템 추천</h1><p>챔피언을 고르면 랭커들이 그 챔피언에게 실제로 준 아이템을 성적 순으로, 아이템을 고르면 그 아이템이 잘 맞는 챔피언을 보여 줘요.</p></div>
+      <!-- 일반 아이템 / 찬란한 아이템 탭 (찬란한 아이템 추천 메뉴를 여기로 합쳤음, 예전 /radiant 주소는 찬란한 아이템 탭으로) -->
+      <div class="em-kinds ir-tabs" role="group" aria-label="아이템 종류"><button type="button" class="em-kind" data-irtab="itemrec" aria-pressed="true">일반 아이템</button><button type="button" class="em-kind" data-irtab="radiant" aria-pressed="false">찬란한 아이템</button></div>
+      <div class="stats-view" id="sv-itemrec"></div>
+      <div class="stats-view" id="sv-radiant" hidden></div>
     </section>
     <section id="page-augs" hidden>
       <div class="page-head"><h1>증강</h1><p>이번 세트 증강을 실버 → 골드 → 프리즘 순서로 모았어요.</p></div>
@@ -961,7 +973,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261103-249"></script>
+<script src="/app.js?v=20261103-263"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -969,12 +981,13 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   /* ---------- 페이지 이동 ---------- */
   // 주소 경로로 페이지를 정함 (/decks, /emblems, /player/kr/…). 메뉴를 누르면 그 주소로 새로 불러옴
   // 아이템 순위(/items)는 메뉴에서 뺐음: 예전 주소로 들어오면 홈으로
-  const pages = ['home', 'player', 'decks', 'champs', 'emblems', 'artifacts', 'radiant', 'augs', 'wisps'];
+  const pages = ['home', 'player', 'decks', 'champs', 'emblems', 'artifacts', 'augs', 'wisps', 'itemrec'];
   function route() {
     // 예전 #decks 식 주소로 들어오면 새 주소로 보냄
     if (location.hash.length > 1) { location.replace('/' + location.hash.slice(1)); return; }
     const raw = location.pathname.slice(1);
     let name = raw.split('/')[0] || 'home';
+    if (name === 'radiant') name = 'itemrec'; // 찬란한 아이템 추천 → 아이템 추천의 찬란한 아이템 탭 (app.js가 raw를 보고 탭을 고름)
     if (!pages.includes(name)) name = 'home';
     if (window.TFTApp) window.TFTApp.route(name, raw);
     pages.forEach(p => { $('page-' + p).hidden = p !== name; });

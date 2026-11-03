@@ -2021,18 +2021,46 @@
     fitOnScreen(el, finalHeight);
   }
 
-  /* ---------- 유물 추천 · 찬란한 아이템 추천 ---------- */
-  // 두 메뉴가 같은 화면을 씀. 종류마다 서버에 요청하는 값, 아이템을 고르는 규칙, 화면 글자만 다름
+  /* ---------- 유물 추천 · 찬란한 아이템 추천 · 아이템 추천 ---------- */
+  // 세 메뉴가 같은 화면을 씀. 종류마다 서버에 요청하는 값, 아이템을 고르는 규칙, 화면 글자만 다름
   // mode: 'champ' 챔피언을 골라 어울리는 아이템 보기 / 'item' 아이템을 골라 어울리는 챔피언 보기
   // pick: 고른 챔피언 또는 아이템 ID. q: 목록 검색어
   const AR_KINDS = {
-    artifacts: { box: 'sv-artifacts', query: '', name: '유물', obj: '유물을', by: '유물로', isIt: id => /Artifact|Ornn/i.test(id) && !/Radiant/i.test(id) },
-    radiant: { box: 'sv-radiant', query: '&kind=radiant', name: '찬란한 아이템', obj: '찬란한 아이템을', by: '찬란한 아이템으로', isIt: id => /Radiant/i.test(id) && !/Potion/i.test(id) }, // 찬란한 물약은 뺌
+    artifacts: { box: 'sv-artifacts', query: '', name: '유물', obj: '유물을', by: '유물로', noPairs: true, builds: true, isIt: id => /Artifact|Ornn/i.test(id) && !/Radiant/i.test(id) },
+    radiant: { box: 'sv-radiant', query: '&kind=radiant', name: '찬란한 아이템', obj: '찬란한 아이템을', by: '찬란한 아이템으로', byName: true, noPairs: true, builds: true, short: n => n.replace(/^찬란한\s*/, ''), isIt: id => /Radiant/i.test(id) && !/Potion/i.test(id) }, // 찬란한 물약은 뺌. 탭 이름이 이미 찬란한 아이템이라 버튼에선 '찬란한 ' 뺌 (short)
+    // 유물·찬란한 아이템·일반 완성 아이템 모두: 같이 든 아이템(item-pairs) 대신 3신기 기록(builds: item-builds)을 보여 줌 (noPairs).
+    // 기본은 고른 아이템 + 일반 아이템 2개로 된 3신기, 결과 칸의 유물·찬란한 아이템·상징 버튼으로 나머지 두 칸의 종류를 고름 (buildFits)
+    itemrec: { box: 'sv-itemrec', query: '&kind=normal', name: '아이템', obj: '아이템을', by: '아이템으로', noPairs: true, builds: true, byName: true, isIt: id => !/Artifact|Ornn|Radiant|Emblem|Component|Potion|Tutorial|Tactician/i.test(id) }, // 전략가의 망토·방패·왕관은 뺌
   };
+  // 아이템 추천 페이지의 탭: 일반 아이템(itemrec) / 찬란한 아이템(radiant). 고른 탭은 이 페이지에 기억
+  let irTab = 'itemrec';
+  function showItemRec(tab) {
+    if (tab) irTab = tab;
+    document.querySelectorAll('[data-irtab]').forEach(b => {
+      b.setAttribute('aria-pressed', b.dataset.irtab === irTab);
+      if (!b.dataset.bound) { b.dataset.bound = 1; b.addEventListener('click', () => showItemRec(b.dataset.irtab)); }
+    });
+    Object.keys(AR_KINDS).filter(k => k !== 'artifacts').forEach(k => { $(AR_KINDS[k].box).hidden = k !== irTab; });
+    showArtifacts(irTab);
+  }
+  // 3신기 아이템 종류와 버튼 (모든 탭에 세 버튼 다)
+  const BUILD_KINDS = [['artifact', '유물'], ['radiant', '찬란한 아이템'], ['emblem', '상징']];
+  const buildCat = id => /Radiant/i.test(id) ? 'radiant' : /Artifact|Ornn/i.test(id) ? 'artifact' : /Emblem/i.test(id) ? 'emblem' : 'normal';
+  // 고른 아이템(itemId)이 한 칸, 나머지 두 칸을 버튼(sel)으로 정함:
+  // 아무것도 안 고르면 일반 아이템 2개, 1개 고르면 그 종류 1개 + 일반 아이템, 2개 고르면 두 종류 하나씩,
+  // 3개 고르면 세 종류 중 서로 다른 2종류 (그중 평균 등수가 좋은 조합이 위로). 고르지 않은 종류가 섞이면 뺌
+  function buildFits(build, itemId, sel) {
+    const rest = build.slice();
+    rest.splice(rest.indexOf(itemId), 1);
+    const cats = rest.map(buildCat);
+    if (cats.some(c => c !== 'normal' && !sel.has(c))) return false;
+    return new Set(cats.filter(c => c !== 'normal')).size >= Math.min(sel.size, 2);
+  }
   const arViews = {};
   Object.keys(AR_KINDS).forEach(k => { arViews[k] = { data: null, tiers: '', mode: 'item', pick: null, q: '', loading: false }; }); // 처음엔 앞 버튼(유물·찬템으로 보기)
   const ART_MIN = 50; // 그 챔피언이 그 아이템을 든 판이 50판보다 적으면 숫자가 흔들려서 뺌
   const PAIR_MIN = 10; // 같이 든 아이템: 그 조합이 10판 이상일 때만 (2026-11-02부터 모으기 시작)
+  const BUILD_MIN = 10; // 3신기: 그 3개 조합이 10판 이상일 때만 (2026-11-03부터 모으기 시작)
 
   async function showArtifacts(k) {
     const cfg = AR_KINDS[k], v = arViews[k], box = $(cfg.box);
@@ -2086,6 +2114,11 @@
         '<button type="button" class="em-kind" data-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + label + '</button>').join('') + '</div>' +
       '<input class="ar-search" type="search" placeholder="' + (champMode ? '챔피언' : cfg.name) + ' 이름 검색" value="' + esc(v.q) + '" aria-label="검색">' +
       '<span class="sv-info" style="margin:0">패치 ' + esc(d.patch) + '</span></div>';
+    // 결과 칸 제목 아래: 3신기에 넣을 종류 버튼 (여러 개 고를 수 있음, 다시 누르면 뺌)
+    v.bsel = v.bsel || new Set();
+    const bmodeHtml = cfg.builds ? '<div class="em-kinds ar-bmode" role="group" aria-label="3신기에 넣을 종류"><span>추천 3신기</span>' +
+      BUILD_KINDS.map(([c, label]) =>
+        '<button type="button" class="em-kind" data-bkind="' + c + '" aria-pressed="' + v.bsel.has(c) + '">' + label + '</button>').join('') + '</div>' : '';
     if (champMode) {
       // 모든 챔피언을 코스트 → 이름 순으로. 아직 50판 넘는 기록이 없는 챔피언은 흐리게 (누르면 "아직 기록이 없어요")
       // 아주 드물게 따로 기록된 형태(달빛 럭스 4판 등)는 20판 미만이라 뺌
@@ -2100,12 +2133,16 @@
           img(c.info.img, 'ar-champ', c.info.name, '--cc:' + COST_VAR(c.cost)) + '<span>' + esc(c.info.name) + '</span><small>' + c.cost + '코</small></button>').join('') + '</div>';
       if (!list.length) h += '<div class="hint">맞는 챔피언이 없어요.</div>';
     } else {
+      // 횟수는 짧게: 1만 이상은 "16만" (일반 아이템은 6자리라 이름이 두 줄로 밀렸음 → 찬템처럼 한 줄로). 정확한 수는 마우스를 올리면
+      const shortCount = n => n >= 10000 ? Math.round(n / 10000) + '만' : n.toLocaleString();
+      // byName: 아이템 추천(일반·찬템)은 가나다순, 유물은 많이 쓴 순
+      const label = n => cfg.short ? cfg.short(n) : n;
       const list = [...arts.values()].map(a => ({ ...a, info: item(a.id) }))
         .filter(a => !q || a.info.name.toLowerCase().includes(q))
-        .sort((a, b) => b.uses - a.uses);
+        .sort(cfg.byName ? (a, b) => label(a.info.name).localeCompare(label(b.info.name), 'ko') : (a, b) => b.uses - a.uses);
       h += '<div class="em-grid ar-grid">' + list.map(a =>
         '<button type="button" class="em-btn" data-pick="' + esc(a.id) + '" aria-pressed="' + (v.pick === a.id) + '">' +
-          img(a.info.img, 'em-ico', a.info.name) + '<span>' + esc(a.info.name) + '</span><small>' + a.uses.toLocaleString() + '회</small></button>').join('') + '</div>';
+          img(a.info.img, 'em-ico', a.info.name) + '<span title="' + esc(a.info.name) + '">' + esc(label(a.info.name)) + '</span><small title="' + a.uses.toLocaleString() + '회">' + shortCount(a.uses) + '회</small></button>').join('') + '</div>';
       if (!list.length) h += '<div class="hint">맞는 ' + cfg.name + '이 없어요.</div>';
     }
     h += '</div>';
@@ -2115,7 +2152,7 @@
     // 같이 들면 좋은 아이템: 고른 챔피언(또는 아이템)의 조합 기록을 처음 한 번 받아 두고, 오면 다시 그림
     v.pairs = v.pairs || {};
     const pairKey = pick ? (champMode ? 'unit=' : 'item=') + pick + '|' + v.tiers : '';
-    if (pick && !v.pairs[pairKey]) {
+    if (pick && !cfg.noPairs && !v.pairs[pairKey]) {
       v.pairs[pairKey] = { loading: true, list: [] };
       api('/api/item-pairs?tiers=' + v.tiers + '&' + (champMode ? 'unit=' : 'item=') + encodeURIComponent(pick))
         .then(r => { v.pairs[pairKey] = { list: r.pairs || [] }; })
@@ -2123,8 +2160,30 @@
         .then(() => { if (v.pick === pick && $(cfg.box).isConnected) { const y = window.scrollY; renderArtifacts(k); window.scrollTo(0, y); } });
     }
     const pairInfo = v.pairs[pairKey] || { list: [] };
+    // 일반 아이템: 3신기(완성 아이템 3개 조합) 기록도 고른 챔피언(또는 아이템)마다 처음 한 번 받아 두고, 오면 다시 그림
+    v.builds = v.builds || {};
+    if (pick && cfg.builds && !v.builds[pairKey]) {
+      v.builds[pairKey] = { loading: true, list: [] };
+      api('/api/item-builds?tiers=' + v.tiers + '&' + (champMode ? 'unit=' : 'item=') + encodeURIComponent(pick))
+        .then(r => { v.builds[pairKey] = { list: r.builds || [] }; })
+        .catch(() => { v.builds[pairKey] = { list: [], failed: true }; })
+        .then(() => { if (v.pick === pick && $(cfg.box).isConnected) { const y = window.scrollY; renderArtifacts(k); window.scrollTo(0, y); } });
+    }
+    const buildInfo = v.builds[pairKey] || { list: [] };
+    // 그 챔피언이 그 아이템을 넣은 3신기 중 BUILD_MIN판 이상, 평균 등수가 좋은 순 2개 (아이템 3개 아이콘 + 평균 등수 + 판수)
+    const buildLine = (unitId, itemId) => {
+      if (!cfg.builds) return '';
+      if (buildInfo.loading) return '<div class="ar-pairs"><small>3신기 불러오는 중…</small></div>';
+      const best = buildInfo.list.filter(b => b.unit === unitId && b.build.includes(itemId) && b.n >= BUILD_MIN && buildFits(b.build, itemId, v.bsel))
+        .map(b => ({ ...b, avg: b.place_sum / b.n })).sort(byAvg).slice(0, 2);
+      if (!best.length) return '<div class="ar-pairs"><span class="ar-pairs-h">추천 3신기</span><small>' + (v.bsel.size ? '이 조합은 아직 기록이 적어요' : '기록을 모으는 중이에요') + '</small></div>';
+      return '<div class="ar-pairs"><span class="ar-pairs-h">추천 3신기</span><div class="ar-pair-list">' + best.map(b =>
+        '<span class="ar-pair ar-build">' + b.build.map(id => { const o = item(id); return img(o.img, 'ar-pair-ico', o.name); }).join('') +
+        '<small class="' + cls(b.avg) + '">' + b.avg.toFixed(2) + '등</small><small>' + b.n + '판</small></span>').join('') + '</div></div>';
+    };
     // 그 챔피언이 그 유물·찬템과 같이 든 아이템 중 PAIR_MIN판 이상, 평균 등수가 좋은 순 3개
     const pairLine = (unitId, itemId) => {
+      if (cfg.noPairs) return '';
       if (pairInfo.loading) return '<div class="ar-pairs"><small>같이 든 아이템 불러오는 중…</small></div>';
       const best = pairInfo.list.filter(p => p.unit === unitId && p.item === itemId && p.n >= PAIR_MIN)
         .map(p => ({ ...p, avg: p.place_sum / p.n })).sort(byAvg).slice(0, 3);
@@ -2139,12 +2198,12 @@
       const u = units[pick], info = champ(pick), base = u.place_sum / u.games;
       const rows = u.items.filter(it => isIt(it.id)).map(it => ({ ...it, avg: avgOf(it), rate: it.n / u.games }));
       h += '<div class="panel" style="margin-top:14px"><div class="em-head">' + img(info.img, 'ar-champ big', info.name, '--cc:' + COST_VAR(costOf(pick))) +
-        '<div><h2>' + esc(info.name) + '에게 어울리는 ' + cfg.name + '</h2><div class="hint">' + cfg.obj + ' 들었을 때 평균 등수가 좋은 순이에요.</div></div></div>' +
+        '<div><h2>' + esc(info.name) + '에게 어울리는 ' + cfg.name + '</h2><div class="hint">' + cfg.obj + ' 들었을 때 평균 등수가 좋은 순이에요.</div></div></div>' + bmodeHtml +
         tiered(rows, (r, i) => {
           const it = item(r.id);
           return '<div class="ar-row"><div class="em-rank">' + (i + 1) + '</div>' +
             '<div class="ar-main">' + img(it.img, 'em-ico', it.name) + '<div><b>' + esc(it.name) + '</b><small>' + esc((it.desc || '').replace(/<[^>]+>/g, '').slice(0, 80)) + '</small></div></div>' +
-            pairLine(pick, r.id) + '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(r.avg) + '">' + r.avg.toFixed(2) + '등</b></div>' +
+            pairLine(pick, r.id) + buildLine(pick, r.id) + '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(r.avg) + '">' + r.avg.toFixed(2) + '등</b></div>' +
               '<div><small>판수</small><b>' + r.n.toLocaleString() + '판</b></div></div></div>';
         }, 50, '이 챔피언이 ' + cfg.obj + ' ' + ART_MIN + '판 이상 든 기록이 아직 없어요. 게임이 더 모이면 보여 드릴게요.') +
         '</div>';
@@ -2152,12 +2211,12 @@
       const a = arts.get(pick), info = item(a.id);
       const rows = a.by.map(b => ({ ...b, avg: avgOf(b), rate: b.n / b.games }));
       h += '<div class="panel" style="margin-top:14px"><div class="em-head">' + img(info.img, 'em-ico big', info.name) +
-        '<div><h2>' + esc(info.name) + '이(가) 어울리는 챔피언</h2><div class="hint">' + esc((info.desc || '').replace(/<[^>]+>/g, '').slice(0, 120)) + (info.desc ? ' · ' : '') + '이 아이템을 들었을 때 평균 등수가 좋은 챔피언 순이에요.</div></div></div>' +
+        '<div><h2>' + esc(info.name) + '이(가) 어울리는 챔피언</h2><div class="hint">' + esc((info.desc || '').replace(/<[^>]+>/g, '').slice(0, 120)) + (info.desc ? ' · ' : '') + '이 아이템을 들었을 때 평균 등수가 좋은 챔피언 순이에요.</div></div></div>' + bmodeHtml +
         tiered(rows, (b, i) => {
           const c = champ(b.unit);
           return '<div class="ar-row"><div class="em-rank">' + (i + 1) + '</div>' +
             '<div class="ar-main" data-unit="' + esc(b.unit) + '">' + img(c.img, 'ar-champ', c.name, '--cc:' + COST_VAR(costOf(b.unit))) + '<div><b>' + esc(c.name) + '</b><small>' + costOf(b.unit) + '코스트 · 평소 평균 ' + b.base.toFixed(2) + '등</small></div></div>' +
-            pairLine(b.unit, pick) + '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(b.avg) + '">' + b.avg.toFixed(2) + '등</b></div>' +
+            pairLine(b.unit, pick) + buildLine(b.unit, pick) + '<div class="ar-stats"><div><small>평균 등수</small><b class="' + cls(b.avg) + '">' + b.avg.toFixed(2) + '등</b></div>' +
               '<div><small>판수</small><b>' + b.n.toLocaleString() + '판</b></div></div></div>';
         }, 30, '이 아이템을 ' + ART_MIN + '판 이상 든 챔피언이 아직 없어요.') +
         '</div>';
@@ -2168,6 +2227,7 @@
 
     const rerender = () => { const y = window.scrollY; renderArtifacts(k); window.scrollTo(0, y); };
     box.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => { v.mode = b.dataset.mode; v.pick = null; v.q = ''; rerender(); }));
+    box.querySelectorAll('[data-bkind]').forEach(b => b.addEventListener('click', () => { const c = b.dataset.bkind; if (v.bsel.has(c)) v.bsel.delete(c); else v.bsel.add(c); rerender(); }));
     box.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => { v.pick = v.pick === b.dataset.pick ? null : b.dataset.pick; rerender(); }));
     const s = box.querySelector('.ar-search');
     s.addEventListener('input', () => {
@@ -2193,6 +2253,8 @@
         showWisps();
       } else if (name === 'emblems') {
         showEmblems();
+      } else if (name === 'itemrec') {
+        showItemRec(/^radiant/.test(raw) ? 'radiant' : null);
       } else if (AR_KINDS[name]) {
         showArtifacts(name);
       } else if (VIEWS[name]) {
