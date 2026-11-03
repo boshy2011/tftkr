@@ -14,7 +14,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
   .replace('export default {', 'const __worker = {');
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
-  src + '\nexport { save, stats, deck, status, addMatch, itemPairs, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, TIER_FRESH };\n';
+  src + '\nexport { save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, TIER_FRESH };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
@@ -165,6 +165,27 @@ ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.game
   const byItem = await read(await w.itemPairs(new URL('https://x/api/item-pairs?tiers=DIAMOND&item=DA_Artifact_Dawncore'), env));
   ok(byUnit.pairs.length === 1 && byUnit.pairs[0].n === 8 && byItem.pairs.length === 1 && byItem.pairs[0].unit === 'TFT18_Ahri',
     `같이 든 아이템 API: 챔피언별 ${JSON.stringify(byUnit.pairs)} / 아이템별 ${byItem.pairs.length}줄`);
+}
+
+// 3신기: 일반 완성 아이템 3개를 든 챔피언만, 이름 순 조합으로 쌓이고 API로 챔피언별·아이템별로 꺼냄 (상징이 섞이면 세지 않음)
+{
+  const agg = new Map();
+  const m4 = match(8);
+  m4.info.participants.forEach((p, i) => { p.units[1].itemNames = i % 2 ? ['TFT_Item_JeweledGauntlet', 'TFT_Item_BlueBuff', 'TFT_Item_JeweledGauntlet'] : ['TFT_Item_BlueBuff', 'TFT_Item_JeweledGauntlet', 'TFT18_Item_BrawlerEmblem']; });
+  w.addMatch(agg, m4, patchState);
+  const builds = [...agg.get('18.5c').unitBuilds.values()];
+  const ahri = builds.find(b => b.unit === 'TFT18_Ahri');
+  ok(builds.length === 2 && ahri && ahri.build === 'TFT_Item_BlueBuff|TFT_Item_JeweledGauntlet|TFT_Item_JeweledGauntlet' && ahri.n === 4,
+    `3신기 집계 (같은 아이템 2개 그대로, 상징 섞인 보드 제외): ${JSON.stringify(builds)}`);
+  await w.save(env, agg, ['KR_8'], Date.now(), patchState, 'DIAMOND');
+  // 아리 3신기는 4판이라 API에서 빠짐(5판 이상만). 세트 3신기는 앞 테스트 게임까지 쌓여 5판 넘음
+  const byUnit = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&unit=TFT18_Sett'), env));
+  const byItem = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&item=TFT_Item_GiantSlayer'), env));
+  const few = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&unit=TFT18_Ahri'), env));
+  const none = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&item=TFT_Item_Giant'), env));
+  await pgl.query("DELETE FROM seen WHERE id = 'KR_8'");
+  ok(byUnit.builds.length === 1 && byUnit.builds[0].build.length === 3 && byItem.builds.length === 1 && few.builds.length === 0 && none.builds.length === 0,
+    `3신기 API: 챔피언별 ${JSON.stringify(byUnit.builds)} / 아이템별 ${byItem.builds.length}줄 / 4판짜리 ${few.builds.length}줄 / 이름 일부만 맞으면 ${none.builds.length}줄`);
 }
 
 // 값을 SQL에 적어 넣을 때 따옴표·역슬래시·SQL 같은 글자가 그대로 값으로만 들어가는지

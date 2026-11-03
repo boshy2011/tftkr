@@ -1,7 +1,7 @@
 // Supabase(Postgres) 표. 서버가 처음 연결할 때 없으면 만듦
 // 시각(ms)은 32비트를 넘으므로 BIGINT
 // 표 구조를 바꾸면 이 번호를 올림 → 다음 수집 때 한 번만 아래 SQL을 실행
-export const SCHEMA_VERSION = '9';
+export const SCHEMA_VERSION = '10';
 
 export const PG_SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
@@ -80,6 +80,13 @@ CREATE TABLE IF NOT EXISTS t_unit_item_pairs (
   patch TEXT NOT NULL, tier TEXT NOT NULL, unit TEXT NOT NULL, item TEXT NOT NULL, other TEXT NOT NULL,
   n INTEGER NOT NULL, place_sum INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (patch, tier, unit, item, other)
+);
+
+-- 일반 완성 아이템 3개를 든 챔피언의 3개 조합(3신기, 이름 순으로 | 로 이음)별 판 수·등수 합 (아이템 추천의 추천 3신기)
+CREATE TABLE IF NOT EXISTS t_unit_builds (
+  patch TEXT NOT NULL, tier TEXT NOT NULL, unit TEXT NOT NULL, build TEXT NOT NULL,
+  n INTEGER NOT NULL, place_sum INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (patch, tier, unit, build)
 );
 
 -- 한 보드에 상징이 2개 이상 있었을 때: 그 조합(상징 ID를 정렬해 | 로 이음)별 판 수·등수 합,

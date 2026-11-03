@@ -58,6 +58,7 @@ export default {
       else if (url.pathname === '/api/emblems') res = await handle(() => emblems(url, db.env));
       else if (url.pathname === '/api/artifacts') res = await handle(() => artifacts(url, db.env));
       else if (url.pathname === '/api/item-pairs') res = await handle(() => itemPairs(url, db.env));
+      else if (url.pathname === '/api/item-builds') res = await handle(() => itemBuilds(url, db.env));
       else if (url.pathname === '/api/lobby-ranks') return await handle(() => lobbyRanks(request, db.env));
       else if (url.pathname === '/api/status' && url.searchParams.get('explain') === '1') return await handle(() => explainProbe(db.env));
       else if (url.pathname === '/api/status') return await handle(() => status({ ...db.env, PROBE: url.searchParams.get('probe') === '1' }));
@@ -810,10 +811,13 @@ async function artifacts(url, env) {
     patch = ps[0] && ps[0].patch;
   }
   if (!patch) return json({ patch: null, units: {} });
-  // kind=radiant 이면 찬란한 아이템(찬란한 물약은 뺌), 아니면 유물
-  const match = url.searchParams.get('kind') === 'radiant'
+  // kind=radiant 이면 찬란한 아이템(찬란한 물약은 뺌), kind=normal 이면 일반 완성 아이템(재료·상징·유물·찬템·물약 빼고), 아니면 유물
+  const kind = url.searchParams.get('kind');
+  const match = kind === 'radiant'
     ? `(item LIKE '%Radiant%' AND item NOT LIKE '%Potion%')`
-    : `((item LIKE '%Artifact%' OR item LIKE '%Ornn%') AND item NOT LIKE '%Radiant%')`;
+    : kind === 'normal'
+      ? `(item NOT LIKE '%Artifact%' AND item NOT LIKE '%Ornn%' AND item NOT LIKE '%Radiant%' AND item NOT LIKE '%Emblem%' AND item NOT LIKE '%Component%' AND item NOT LIKE '%Potion%' AND item NOT LIKE '%Tutorial%')`
+      : `((item LIKE '%Artifact%' OR item LIKE '%Ornn%') AND item NOT LIKE '%Radiant%')`;
   const rows = (await env.DB
     .prepare(`SELECT unit, item, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_items
       WHERE patch = ? AND tier IN (${inList(tiers)}) AND (item = '' OR ${match}) GROUP BY unit, item`)
@@ -831,6 +835,8 @@ async function artifacts(url, env) {
 
 // 유물·찬란한 아이템(찬란한 물약 제외): 같이 든 아이템을 모으는 대상
 const isSpecialItem = id => /Artifact|Ornn|Radiant/i.test(id) && !/Potion/i.test(id);
+// 일반 완성 아이템 (재료·상징·유물·찬템·물약 빼고): 아이템 추천의 일반 아이템 탭, 3신기 기록
+const isNormalItem = id => !/Artifact|Ornn|Radiant|Emblem|Component|Potion|Tutorial/i.test(id);
 
 // 유물·찬템을 든 챔피언이 같이 든 아이템: ?unit=챔피언 (그 챔피언의 모든 유물·찬템) 또는 ?item=아이템 (그 아이템을 든 모든 챔피언)
 // 줄마다 { unit, item, other, n, place_sum }. 2판 미만 조합은 보내지 않음
@@ -849,6 +855,26 @@ async function itemPairs(url, env) {
       WHERE patch = ? AND tier IN (${inList(tiers)}) AND ${unit ? 'unit' : 'item'} = ? GROUP BY unit, item, other HAVING SUM(n) >= 2`)
     .bind(patch, ...tiers, unit || item).all()).results;
   return json({ patch, pairs }, 200, 120);
+}
+
+// 3신기(일반 완성 아이템 3개 조합): ?unit=챔피언 (그 챔피언의 3신기) 또는 ?item=아이템 (그 아이템이 들어간 모든 챔피언의 3신기)
+// 줄마다 { unit, build: [아이템 3개], n, place_sum }. 5판 미만 조합은 보내지 않음
+async function itemBuilds(url, env) {
+  const tiers = tiersFrom(url);
+  const unit = url.searchParams.get('unit'), item = url.searchParams.get('item');
+  if (!unit && !item) throw httpError(400, 'bad_query');
+  let patch = url.searchParams.get('patch');
+  if (!patch) {
+    const ps = (await env.DB.prepare(`SELECT DISTINCT patch FROM t_patches WHERE tier IN (${inList(tiers)})`).bind(...tiers).all()).results.sort(cmpPatch);
+    patch = ps[0] && ps[0].patch;
+  }
+  if (!patch) return json({ patch: null, builds: [] });
+  // build 는 'a|b|c' (이름 순) → 아이템 하나로 찾을 때는 앞뒤에 | 를 붙여 통째로 맞춤
+  const rows = (await env.DB
+    .prepare(`SELECT unit, build, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_builds
+      WHERE patch = ? AND tier IN (${inList(tiers)}) AND ${unit ? 'unit = ?' : "('|' || build || '|') LIKE ?"} GROUP BY unit, build HAVING SUM(n) >= 5`)
+    .bind(patch, ...tiers, unit || '%|' + item + '|%').all()).results;
+  return json({ patch, builds: rows.map(r => ({ unit: r.unit, build: r.build.split('|'), n: r.n, place_sum: r.place_sum })) }, 200, 120);
 }
 
 async function status(env) {
@@ -1040,7 +1066,7 @@ const SEEN_KEEP_DAYS = 30;
 // - 이미 본 게임 목록: 30일 지난 것 (중복 확인에는 최근 게임만 필요)
 // - 지금 세트보다 이전 세트의 통계와 덱 보드 예시 (세트가 바뀌면 챔피언·특성이 달라져서 필요 없음)
 // 패치별로 쌓는 통계 표 (패치를 지울 때 함께 지움)
-const PATCH_TABLES = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_unit_item_pairs', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples'];
+const PATCH_TABLES = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_unit_item_pairs', 't_unit_builds', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples'];
 const PATCH_KEEP_AFTER_NEXT = 1 * 86400e3;
 
 // 패치 시작 시각: 일정표(PATCHES)에 있으면 그 날짜, 없으면(18.6처럼 자동으로 붙은 번호) 처음 본 시각을 meta에 적어 두고 씀
@@ -1255,7 +1281,7 @@ function addMatch(agg, m, patchState) {
   }
   const patch = patchForTime(i.game_datetime, patchState);
   if (!patch) return;
-  if (!agg.has(patch)) agg.set(patch, { matches: 0, units: new Map(), items: new Map(), decks: new Map(), augments: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), itemPairs: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), deckTraits: new Map(), examples: [] });
+  if (!agg.has(patch)) agg.set(patch, { matches: 0, units: new Map(), items: new Map(), decks: new Map(), augments: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), itemPairs: new Map(), unitBuilds: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), deckTraits: new Map(), examples: [] });
   const a = agg.get(patch);
   a.matches++;
   // 게임 데이터에 어떤 항목이 오는지 상태 확인용으로 기록 (증강 포함 여부 등)
@@ -1294,6 +1320,16 @@ function addMatch(agg, m, patchState) {
           pr.n++;
           pr.place_sum += place;
         }
+      }
+      // 일반 완성 아이템 3개를 든 챔피언: 그 3개 조합(3신기)별 판 수·등수 합 (같은 아이템 2개도 그대로, 이름 순으로 정렬해 | 로 이음)
+      const normal = (u.itemNames || []).filter(isNormalItem);
+      if (normal.length === 3 && (u.itemNames || []).length === 3) {
+        const build = normal.slice().sort().join('|');
+        const k = u.character_id + '\n' + build;
+        let b = a.unitBuilds.get(k);
+        if (!b) a.unitBuilds.set(k, b = { unit: u.character_id, build, n: 0, place_sum: 0 });
+        b.n++;
+        b.place_sum += place;
       }
     }
     const d = deckOf(p);
@@ -1466,6 +1502,9 @@ async function save(env, agg, done, now, patchState, tier) {
     stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_item_pairs (patch, tier, unit, item, other, n, place_sum)', 7,
       [...a.itemPairs.values()].map(p => [patch, tier, p.unit, p.item, p.other, p.n, p.place_sum]),
       'ON CONFLICT(patch, tier, unit, item, other) DO UPDATE SET n = t_unit_item_pairs.n + excluded.n, place_sum = t_unit_item_pairs.place_sum + excluded.place_sum'));
+    stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_builds (patch, tier, unit, build, n, place_sum)', 6,
+      [...a.unitBuilds.values()].map(b => [patch, tier, b.unit, b.build, b.n, b.place_sum]),
+      'ON CONFLICT(patch, tier, unit, build) DO UPDATE SET n = t_unit_builds.n + excluded.n, place_sum = t_unit_builds.place_sum + excluded.place_sum'));
     stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum)', 6,
       [...a.unitItems.values()].map(i => [patch, tier, i.unit, i.item, i.n, i.place_sum]),
       'ON CONFLICT(patch, tier, unit, item) DO UPDATE SET n = t_unit_items.n + excluded.n, place_sum = t_unit_items.place_sum + excluded.place_sum'));
