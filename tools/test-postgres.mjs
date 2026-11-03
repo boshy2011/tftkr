@@ -171,21 +171,22 @@ ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.game
 {
   const agg = new Map();
   const m4 = match(8);
-  m4.info.participants.forEach((p, i) => { p.units[1].itemNames = i % 2 ? ['TFT_Item_JeweledGauntlet', 'TFT_Item_BlueBuff', 'TFT_Item_JeweledGauntlet'] : ['TFT_Item_BlueBuff', 'TFT_Item_JeweledGauntlet', 'TFT18_Item_BrawlerEmblem']; });
+  m4.info.participants.forEach((p, i) => { p.units[1].itemNames = i % 4 === 1 ? ['TFT_Item_JeweledGauntlet', 'TFT_Item_BlueBuff', 'TFT_Item_JeweledGauntlet'] : i % 4 === 3 ? ['DA_BlueBuff_Radiant', 'TFT_Item_JeweledGauntlet', 'TFT_Item_JeweledGauntlet'] : ['TFT_Item_BlueBuff', 'TFT_Item_JeweledGauntlet', 'TFT18_Item_BrawlerEmblem']; });
   w.addMatch(agg, m4, patchState);
   const builds = [...agg.get('18.5c').unitBuilds.values()];
-  const ahri = builds.find(b => b.unit === 'TFT18_Ahri');
-  ok(builds.length === 2 && ahri && ahri.build === 'TFT_Item_BlueBuff|TFT_Item_JeweledGauntlet|TFT_Item_JeweledGauntlet' && ahri.n === 4,
-    `3신기 집계 (같은 아이템 2개 그대로, 상징 섞인 보드 제외): ${JSON.stringify(builds)}`);
+  const ahri = builds.find(b => b.unit === 'TFT18_Ahri' && b.build === 'TFT_Item_BlueBuff|TFT_Item_JeweledGauntlet|TFT_Item_JeweledGauntlet');
+  const radiant = builds.find(b => b.unit === 'TFT18_Ahri' && b.build.includes('Radiant'));
+  ok(builds.length === 3 && ahri && ahri.n === 2 && radiant && radiant.build === 'DA_BlueBuff_Radiant|TFT_Item_JeweledGauntlet|TFT_Item_JeweledGauntlet' && radiant.n === 2,
+    `3신기 집계 (같은 아이템 2개 그대로, 찬템 포함, 상징 섞인 보드 제외): ${JSON.stringify(builds)}`);
   await w.save(env, agg, ['KR_8'], Date.now(), patchState, 'DIAMOND');
-  // 아리 3신기는 4판이라 API에서 빠짐(5판 이상만). 세트 3신기는 앞 테스트 게임까지 쌓여 5판 넘음
+  // 아리 3신기는 2판씩이라 API에서 빠짐(5판 이상만). 세트 3신기는 앞 테스트 게임까지 쌓여 5판 넘음
   const byUnit = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&unit=TFT18_Sett'), env));
   const byItem = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&item=TFT_Item_GiantSlayer'), env));
   const few = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&unit=TFT18_Ahri'), env));
   const none = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&item=TFT_Item_Giant'), env));
   await pgl.query("DELETE FROM seen WHERE id = 'KR_8'");
   ok(byUnit.builds.length === 1 && byUnit.builds[0].build.length === 3 && byItem.builds.length === 1 && few.builds.length === 0 && none.builds.length === 0,
-    `3신기 API: 챔피언별 ${JSON.stringify(byUnit.builds)} / 아이템별 ${byItem.builds.length}줄 / 4판짜리 ${few.builds.length}줄 / 이름 일부만 맞으면 ${none.builds.length}줄`);
+    `3신기 API: 챔피언별 ${JSON.stringify(byUnit.builds)} / 아이템별 ${byItem.builds.length}줄 / 2판짜리 ${few.builds.length}줄 / 이름 일부만 맞으면 ${none.builds.length}줄`);
 }
 
 // 값을 SQL에 적어 넣을 때 따옴표·역슬래시·SQL 같은 글자가 그대로 값으로만 들어가는지

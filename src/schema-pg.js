@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS t_unit_item_pairs (
   PRIMARY KEY (patch, tier, unit, item, other)
 );
 
--- 일반 완성 아이템 3개를 든 챔피언의 3개 조합(3신기, 이름 순으로 | 로 이음)별 판 수·등수 합 (아이템 추천의 추천 3신기)
+-- 완성 아이템(일반·유물·찬템) 3개를 든 챔피언의 3개 조합(3신기, 이름 순으로 | 로 이음)별 판 수·등수 합 (아이템 추천의 추천 3신기)
 CREATE TABLE IF NOT EXISTS t_unit_builds (
   patch TEXT NOT NULL, tier TEXT NOT NULL, unit TEXT NOT NULL, build TEXT NOT NULL,
   n INTEGER NOT NULL, place_sum INTEGER NOT NULL DEFAULT 0,

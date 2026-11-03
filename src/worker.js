@@ -1321,10 +1321,11 @@ function addMatch(agg, m, patchState) {
           pr.place_sum += place;
         }
       }
-      // 일반 완성 아이템 3개를 든 챔피언: 그 3개 조합(3신기)별 판 수·등수 합 (같은 아이템 2개도 그대로, 이름 순으로 정렬해 | 로 이음)
-      const normal = (u.itemNames || []).filter(isNormalItem);
-      if (normal.length === 3 && (u.itemNames || []).length === 3) {
-        const build = normal.slice().sort().join('|');
+      // 완성 아이템(일반·유물·찬템) 3개를 든 챔피언: 그 3개 조합(3신기)별 판 수·등수 합 (같은 아이템 2개도 그대로, 이름 순으로 정렬해 | 로 이음).
+      // 상징·재료·물약·전략가 아이템이 하나라도 섞이면 세지 않음. 화면에서 일반 아이템 탭은 일반 아이템만으로 된 3신기만 보여 줌
+      const full = (u.itemNames || []).filter(id => isNormalItem(id) || isSpecialItem(id));
+      if (full.length === 3 && (u.itemNames || []).length === 3) {
+        const build = full.slice().sort().join('|');
         const k = u.character_id + '\n' + build;
         let b = a.unitBuilds.get(k);
         if (!b) a.unitBuilds.set(k, b = { unit: u.character_id, build, n: 0, place_sum: 0 });
