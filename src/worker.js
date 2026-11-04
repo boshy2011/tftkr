@@ -282,6 +282,22 @@ function cmpPatch(a, b) {
   return (b1 - a1) || (b2 - a2) || (b3 > a3 ? 1 : b3 < a3 ? -1 : 0);
 }
 
+// 화면에 기본으로 보여 줄 패치 (최신 순 목록에서): 가장 최근 패치가 시작된 지 하루가 안 됐으면
+// 판 수가 너무 적어서 그 전 패치를 보여 줌. 새 패치는 하루가 지나면 자동으로 기본이 됨
+const FRESH_PATCH_MS = 86400e3;
+async function shownPatch(env, sorted) {
+  if (sorted.length < 2) return sorted[0] && sorted[0].patch;
+  let extra = [];
+  try { extra = JSON.parse(await getMeta(env, 'patch_extra') || '[]'); } catch (e) { /* 깨진 값이면 일정표만 */ }
+  const start = patchList({ extra }).find(p => p.patch === sorted[0].patch);
+  return start && Date.now() - start.from < FRESH_PATCH_MS ? sorted[1].patch : sorted[0].patch;
+}
+
+async function defaultPatch(env, tiers) {
+  const ps = (await env.DB.prepare(`SELECT DISTINCT patch FROM t_patches WHERE tier IN (${inList(tiers)})`).bind(...tiers).all()).results.sort(cmpPatch);
+  return shownPatch(env, ps);
+}
+
 async function getMeta(env, k) {
   const row = await env.DB.prepare('SELECT v FROM meta WHERE k = ?').bind(k).first();
   return row ? row.v : null;
@@ -533,7 +549,7 @@ async function stats(url, env) {
     .bind(...tiers).all()).results
     .sort(cmpPatch).slice(0, 30).map(p => ({ ...p, display: patchDisplay(p.patch) }));
   const tier = tiers[tiers.length - 1];
-  const patch = url.searchParams.get('patch') || (patches[0] && patches[0].patch);
+  const patch = url.searchParams.get('patch') || await shownPatch(env, patches);
   if (!patch) return json({ patch: null, tier, patches: [], matches: 0, rows: [] });
   const info = patches.find(p => p.patch === patch) || {};
   const rows = t.table === 't_decks'
@@ -719,11 +735,7 @@ async function fillDeckTraits(env, patch, rows) {
 // 상징마다: 그 상징을 실제로 든 덱(덱별 든 판 수·그때 등수 합)과, 그 덱들의 전체 성적
 async function emblems(url, env) {
   const tiers = tiersFrom(url);
-  let patch = url.searchParams.get('patch');
-  if (!patch) {
-    const ps = (await env.DB.prepare(`SELECT DISTINCT patch FROM t_patches WHERE tier IN (${inList(tiers)})`).bind(...tiers).all()).results.sort(cmpPatch);
-    patch = ps[0] && ps[0].patch;
-  }
+  const patch = url.searchParams.get('patch') || await defaultPatch(env, tiers);
   if (!patch) return json({ patch: null, emblems: [], decks: {} });
   // 덱 순위와 같은 묶음으로 셈 (목록에 없는 아주 적게 나온 덱은 뺌).
   // 아래 쿼리들은 원래 덱을 DB 안에서 묶은 덱으로 바꿔 합친 뒤, 화면에 쓰는 줄만 받음 (예전엔 수만 줄을 받아 서버에서 합쳤음)
@@ -806,11 +818,7 @@ async function emblems(url, env) {
 // 화면에서 "챔피언 → 어울리는 유물", "유물 → 어울리는 챔피언" 양쪽으로 뒤집어 봄
 async function artifacts(url, env) {
   const tiers = tiersFrom(url);
-  let patch = url.searchParams.get('patch');
-  if (!patch) {
-    const ps = (await env.DB.prepare(`SELECT DISTINCT patch FROM t_patches WHERE tier IN (${inList(tiers)})`).bind(...tiers).all()).results.sort(cmpPatch);
-    patch = ps[0] && ps[0].patch;
-  }
+  const patch = url.searchParams.get('patch') || await defaultPatch(env, tiers);
   if (!patch) return json({ patch: null, units: {} });
   // kind=radiant 이면 찬란한 아이템(찬란한 물약은 뺌), kind=normal 이면 일반 완성 아이템(재료·상징·유물·찬템·물약·전략가 아이템 빼고), 아니면 유물
   const kind = url.searchParams.get('kind');
@@ -848,11 +856,7 @@ async function itemPairs(url, env) {
   const tiers = tiersFrom(url);
   const unit = url.searchParams.get('unit'), item = url.searchParams.get('item');
   if (!unit && !item) throw httpError(400, 'bad_query');
-  let patch = url.searchParams.get('patch');
-  if (!patch) {
-    const ps = (await env.DB.prepare(`SELECT DISTINCT patch FROM t_patches WHERE tier IN (${inList(tiers)})`).bind(...tiers).all()).results.sort(cmpPatch);
-    patch = ps[0] && ps[0].patch;
-  }
+  const patch = url.searchParams.get('patch') || await defaultPatch(env, tiers);
   if (!patch) return json({ patch: null, pairs: [] });
   const ids = unit ? unitAndForms(unit) : [item];
   const pairs = (await env.DB
@@ -868,11 +872,7 @@ async function itemBuilds(url, env) {
   const tiers = tiersFrom(url);
   const unit = url.searchParams.get('unit'), item = url.searchParams.get('item');
   if (!unit && !item) throw httpError(400, 'bad_query');
-  let patch = url.searchParams.get('patch');
-  if (!patch) {
-    const ps = (await env.DB.prepare(`SELECT DISTINCT patch FROM t_patches WHERE tier IN (${inList(tiers)})`).bind(...tiers).all()).results.sort(cmpPatch);
-    patch = ps[0] && ps[0].patch;
-  }
+  const patch = url.searchParams.get('patch') || await defaultPatch(env, tiers);
   if (!patch) return json({ patch: null, builds: [] });
   // build 는 'a|b|c' (이름 순) → 아이템 하나로 찾을 때는 앞뒤에 | 를 붙여 통째로 맞춤
   const ids = unit ? unitAndForms(unit) : [];
