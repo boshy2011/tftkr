@@ -2176,12 +2176,14 @@
   // 세 메뉴가 같은 화면을 씀. 종류마다 서버에 요청하는 값, 아이템을 고르는 규칙, 화면 글자만 다름
   // mode: 'champ' 챔피언을 골라 어울리는 아이템 보기 / 'item' 아이템을 골라 어울리는 챔피언 보기
   // pick: 고른 챔피언 또는 아이템 ID. q: 목록 검색어
+  // 도적의 장갑(도장)은 아무 아이템이나 무작위로 주는 아이템이라 추천에서 뺌 (찬란한 도적의 장갑 포함, 3신기에도 안 나옴)
+  const NO_REC = id => /ThiefsGloves/i.test(id);
   const AR_KINDS = {
     artifacts: { box: 'sv-artifacts', query: '', name: '유물', obj: '유물을', by: '유물로', noPairs: true, builds: true, isIt: id => /Artifact|Ornn/i.test(id) && !/Radiant/i.test(id) },
-    radiant: { box: 'sv-radiant', query: '&kind=radiant', name: '찬란한 아이템', obj: '찬란한 아이템을', by: '찬란한 아이템으로', byName: true, noPairs: true, builds: true, short: n => n.replace(/^찬란한\s*/, ''), isIt: id => /Radiant/i.test(id) && !/Potion/i.test(id) }, // 찬란한 물약은 뺌. 탭 이름이 이미 찬란한 아이템이라 버튼에선 '찬란한 ' 뺌 (short)
+    radiant: { box: 'sv-radiant', query: '&kind=radiant', name: '찬란한 아이템', obj: '찬란한 아이템을', by: '찬란한 아이템으로', byName: true, noPairs: true, builds: true, short: n => n.replace(/^찬란한\s*/, ''), isIt: id => /Radiant/i.test(id) && !/Potion/i.test(id) && !NO_REC(id) }, // 찬란한 물약은 뺌. 탭 이름이 이미 찬란한 아이템이라 버튼에선 '찬란한 ' 뺌 (short)
     // 유물·찬란한 아이템·일반 완성 아이템 모두: 같이 든 아이템(item-pairs) 대신 3신기 기록(builds: item-builds)을 보여 줌 (noPairs).
     // 기본은 고른 아이템 + 일반 아이템 2개로 된 3신기, 결과 칸의 유물·찬란한 아이템·상징 버튼으로 나머지 두 칸의 종류를 고름 (buildFits)
-    itemrec: { box: 'sv-itemrec', query: '&kind=normal', name: '아이템', obj: '아이템을', by: '아이템으로', noPairs: true, builds: true, byName: true, isIt: id => !/Artifact|Ornn|Radiant|Emblem|Component|Potion|Tutorial|Tactician/i.test(id) }, // 전략가의 망토·방패·왕관은 뺌
+    itemrec: { box: 'sv-itemrec', query: '&kind=normal', name: '아이템', obj: '아이템을', by: '아이템으로', noPairs: true, builds: true, byName: true, isIt: id => !/Artifact|Ornn|Radiant|Emblem|Component|Potion|Tutorial|Tactician/i.test(id) && !NO_REC(id) }, // 전략가의 망토·방패·왕관은 뺌
   };
   // 아이템 추천 페이지의 탭: 일반 아이템(itemrec) / 찬란한 아이템(radiant). 고른 탭은 이 페이지에 기억
   let irTab = 'itemrec';
@@ -2334,7 +2336,7 @@
     const buildLine = (unitId, itemId) => {
       if (!cfg.builds) return '';
       if (buildInfo.loading) return '<div class="ar-pairs"><small>3신기 불러오는 중…</small></div>';
-      const best = buildInfo.list.filter(b => b.unit === unitId && b.build.includes(itemId) && b.n >= BUILD_MIN && buildFits(b.build, itemId, v.bsel))
+      const best = buildInfo.list.filter(b => b.unit === unitId && b.build.includes(itemId) && !b.build.some(NO_REC) && b.n >= BUILD_MIN && buildFits(b.build, itemId, v.bsel))
         .map(b => ({ ...b, avg: b.place_sum / b.n })).sort(byAvg).slice(0, BUILD_SHOW);
       if (!best.length) return '<div class="ar-pairs"><span class="ar-pairs-h">추천 3신기</span><small>' + (v.bsel.size ? '이 조합은 아직 기록이 적어요' : '기록을 모으는 중이에요') + '</small></div>';
       return '<div class="ar-pairs"><span class="ar-pairs-h">추천 3신기</span><div class="ar-pair-list">' + best.map(b =>
