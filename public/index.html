@@ -392,6 +392,8 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .deck-comp .tchips.tight { gap: 2px; }
 .deck-comp .tchips.tight .tchip { padding-right: 4px; gap: 2px; }
 .tchip[hidden] { display: none; }
+/* 로비의 레벨: 시너지 칩과 헷갈리지 않게 꽉 찬 네모 배지 */
+.tchip.lv { padding: 1px 7px; margin-right: 4px; border-radius: 5px; border-color: var(--ink); background: var(--ink); color: var(--panel); box-shadow: none; font-weight: 700; }
 .tchip.more { align-self: stretch; padding: 0 8px; font-weight: 700; color: var(--muted); cursor: help; }
 /* 덱 순위: 숫자 칸 여백을 조금 줄여 시너지 칸에 공간을 더 줌 */
 #sv-decks .stat-table td.c-stat, #sv-decks .stat-table th { padding-left: 4px; padding-right: 4px; }
@@ -979,7 +981,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261105-283"></script>
+<script src="/app.js?v=20261105-287"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);

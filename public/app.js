@@ -940,13 +940,13 @@
     let lobby = '';
     m.players.forEach(p => {
       const link = p.name ? '<a href="' + playerPath(region, p.name, p.tag) + '">' + esc(p.name) + '<span style="color:var(--muted)">#' + esc(p.tag) + '</span></a>' : '<span>(이름 없음)</span>';
-      // 로비의 다른 사람 조합도 내 게임처럼: 시너지 + 챔피언(별·아이템), 이름 아래 티어·레벨
+      // 로비의 다른 사람 조합도 내 게임처럼: 시너지 + 챔피언(별·아이템), 이름 아래 티어, 시너지 앞에 레벨
       const pt = p.traits.slice().sort((a, b) => (b.style - a.style) || (b.n - a.n));
       const pu = p.units.slice().sort((a, b) => (b.rarity - a.rarity) || (b.star - a.star));
       lobby += '<div class="lobby-row' + (p.puuid === puuid ? ' me' : '') + '"><b style="color:' + placeColor(p.placement) + '">#' + p.placement + '</b>' +
         '<span class="lb-who"><span class="lb-name">' + link + '</span>' +
-          '<span class="lb-sub"><small class="lb-tier" data-rk="' + esc(p.puuid) + '"></small><small>레벨 ' + p.level + '</small></span></span>' +
-        (() => { const b = unitsWithSolos(pu, pt); return '<div class="lb-comp">' + traitChips(b.chips, 30, null, '', true) + '<div class="m-units">' + b.html + '</div></div></div>'; })();
+          '<span class="lb-sub"><small class="lb-tier" data-rk="' + esc(p.puuid) + '"></small></span></span>' +
+        (() => { const b = unitsWithSolos(pu, pt); return '<div class="lb-comp">' + traitChips(b.chips, 30, null, '<span class="tchip lv">레벨 ' + p.level + '</span>', true) + '<div class="m-units">' + b.html + '</div></div></div>'; })();
     });
     return '<article class="match" style="--pc:' + placeColor(me.placement) + '">' +
       '<div class="m-place"><b>#' + me.placement + '</b><span>' + esc(QUEUES[m.queue] || '기타') + '</span><span class="m-when" tabindex="0" data-tip="' + esc(whenExact(m.datetime)) + '" aria-label="' + esc(ago(m.datetime) + ' · ' + whenExact(m.datetime)) + '">' + ago(m.datetime) + '</span><span>' + mmss(m.length) + '</span>' +
@@ -1160,10 +1160,10 @@
   }
 
   const CHAMP_MIN_GAMES = 50;
-  // 판 수 기준을 패치 게임 수에 맞춤: 패치 초반(게임이 FULL_GAMES판보다 적을 때)은 게임 수에 비례해 낮추고(최소 low판),
+  // 판 수 기준을 패치 게임 수에 맞춤: 패치 초반(게임이 FULL_GAMES판보다 적을 때)은 낮은 기준(low판),
   // FULL_GAMES판이 넘으면 원래 기준(full판)
   const FULL_GAMES = 5000;
-  const minFor = (full, low, games) => games >= FULL_GAMES ? full : Math.max(low, Math.round(full * (games || 0) / FULL_GAMES));
+  const minFor = (full, low, games) => games >= FULL_GAMES ? full : low;
   const hasForms = id => {
     const key = champKey(id), c = champInfo[key];
     return !!c && Object.keys(champInfo).some(k => k !== key && k.startsWith(key) && champInfo[k].name.startsWith(c.name + '('));
