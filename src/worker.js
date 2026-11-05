@@ -181,9 +181,21 @@ const backfillTarget = i => Math.min(1000, Math.ceil((PATCHES[i + 1].from - PATC
 const basePatch = p => (/^\d+\.\d+/.exec(p) || [p])[0];
 
 // 일정표 + 자동으로 찾은 패치(meta patch_extra: 새 본 패치와 공식 패치 노트의 추가 패치 날짜), 시작 순서대로
+// 자동으로 찾은 새 본 패치(18.6 등)는 처음 알아챈 시각이 아니라 그날 한국 시간 오전 6시부터 (일정표와 같은 규칙).
+// 알아챈 시각부터로 하면 그 사이(오전 6시~알아챈 때) 게임이 지난 패치로 잘못 들어감
+const patchDayStart = ms => { const d = Date.parse(new Date(ms + 9 * 3600e3).toISOString().slice(0, 10) + 'T06:00:00+09:00'); return d > ms ? d - 86400e3 : d; };
 function patchList(state) {
-  const extra = (state.extra || []).filter(e => !PATCHES.some(p => p.patch === e.patch));
+  const extra = (state.extra || []).filter(e => !PATCHES.some(p => p.patch === e.patch))
+    .map(e => e.patch === basePatch(e.patch) ? { ...e, from: patchDayStart(e.from) } : e);
   return [...PATCHES, ...extra].sort((a, b) => a.from - b.from);
+}
+
+// 지금 패치 (일정표 + 자동으로 찾은 패치 중 가장 늦게 시작한 것) { patch, from }
+async function latestPatch(env) {
+  let extra = [];
+  try { extra = JSON.parse(await getMeta(env, 'patch_extra') || '[]'); } catch (e) { /* 깨진 값이면 일정표만 */ }
+  const list = patchList({ extra });
+  return list[list.length - 1];
 }
 
 function patchForTime(ms, state) {
@@ -1151,8 +1163,7 @@ const CURRENT_GOAL = Infinity;
 async function collectRange(env) {
   const curSet = Number(await getMeta(env, 'tft_set')) || 0;
   const have = Object.fromEntries((await env.DB.prepare('SELECT patch, SUM(matches) AS matches FROM t_patches GROUP BY patch').all()).results.map(p => [p.patch, Number(p.matches)]));
-  const last = PATCHES[PATCHES.length - 1];
-  const current = `&startTime=${Math.floor(last.from / 1000)}`;
+  const current = `&startTime=${Math.floor((await latestPatch(env)).from / 1000)}`;
   // 지금 패치: 목록의 마지막 패치와, 목록 이후 자동으로 번호가 붙은 새 패치(18.6 등)
   const older = new Set(PATCHES.slice(0, -1).map(p => p.patch));
   const curHave = Object.entries(have).filter(([p]) => !older.has(p) && setOf(p) >= curSet).reduce((s, [, n]) => s + n, 0);
@@ -1180,11 +1191,12 @@ async function resetDecksIfRuleChanged(env) {
   return true;
 }
 
-// 지금 패치(목록의 마지막 패치, 18.5c) 말고 다른 패치 기록을 한 번 지움 (규칙 번호를 올리면 다시 한 번)
-const PATCHES_RULE = 1;
+// 지금 패치 말고 다른 패치 기록을 한 번 지움 (규칙 번호를 올리면 다시 한 번)
+// 2: 18.6이 나온 뒤 남은 18.5 기록 지움 (2026-11-05)
+const PATCHES_RULE = 2;
 async function dropOldPatchesIfRuleChanged(env) {
   if (Number(await getMeta(env, 'patches_rule')) === PATCHES_RULE) return false;
-  const keep = PATCHES[PATCHES.length - 1].patch;
+  const keep = (await latestPatch(env)).patch;
   const tables = PATCH_TABLES;
   await env.DB.batch([
     ...tables.map(t => env.DB.prepare(`DELETE FROM ${t} WHERE patch <> ?`).bind(keep)),

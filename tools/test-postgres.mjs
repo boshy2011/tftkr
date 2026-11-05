@@ -272,6 +272,11 @@ await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('
 const r2 = await w.collectRange(env);
 ok(r2 === r1, `많이 모여도 지난 패치로 넘어가지 않고 지금 패치만: ${r2}`);
 await pgl.query("DELETE FROM t_patches WHERE tier = 'GOLD'");
+// 자동으로 찾은 새 패치(18.6, 오전 7:40에 알아챔)가 있으면 그 패치 시작(그날 오전 6시)부터만 모음
+await w.setMeta(env, 'patch_extra', JSON.stringify([{ patch: '18.6', from: Date.parse('2026-11-04T07:40:00+09:00') }])).run();
+const r3 = await w.collectRange(env);
+await w.setMeta(env, 'patch_extra', '[]').run();
+ok(r3 === '&startTime=' + Date.parse('2026-11-04T06:00:00+09:00') / 1000, `새 패치가 나오면 그 패치 시작(오전 6시)부터만 모음: ${r3}`);
 
 // 정리: 세트 19가 시작됐다고 치고, 오래된 게임 목록과 세트 18 통계가 지워지는지
 await pgl.query("INSERT INTO seen (id, created) VALUES ('KR_old', $1)", [Date.now() - 40 * 86400e3]);
