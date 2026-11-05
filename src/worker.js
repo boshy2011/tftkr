@@ -518,10 +518,11 @@ async function lobbyRanks(request, env) {
 // 아이언~챌린저 모든 티어를 모음 (한때 다이아몬드 이상만 모으고 에메랄드 이하 기록을 지웠던 적이 있어서,
 // 에메랄드 이하는 2026-11-02 오후부터 다시 쌓임)
 const TIERS = ['CHALLENGER', 'GRANDMASTER', 'MASTER', 'DIAMOND', 'EMERALD', 'PLATINUM', 'GOLD', 'SILVER', 'BRONZE', 'IRON'];
-// 수집 차례 (SQL ORDER BY): 챌린저·그마·마스터는 한 묶음(0), 다이아몬드 1, 에메랄드 2 … 아이언 7
+// 티어 묶음 번호 (SQL): 챌린저·그마·마스터는 한 묶음(0), 다이아몬드 1, 에메랄드 2 … 아이언 7
 const TIER_ORDER = 'CASE tier ' + TIERS.map((t, i) => `WHEN '${t}' THEN ${Math.max(0, i - 2)}`).join(' ') + ' ELSE 9 END';
-// 이 시간 안에 확인한 플레이어는 "다 본" 것으로 쳐서 다음 티어로 넘어감 (마스터 이상 약 2,200명을 한 바퀴 도는 데 6시간쯤)
-const TIER_FRESH = 12 * 3600e3;
+// 수집 차례: 회차(1분)마다 돌아가며 티어 묶음을 고름. 모든 티어가 같이 쌓이게 하되,
+// 상징·아이템 추천 기본 화면(다이아몬드 이상)이 빨리 차도록 마스터 이상·다이아몬드가 절반, 에메랄드~아이언이 나머지 절반
+const TIER_TURNS = [0, 1, 2, 3, 0, 1, 4, 5, 0, 1, 6, 7];
 
 // ?tiers=CHALLENGER,MASTER 처럼 여러 티어를 골라서 합쳐 볼 수 있음.
 // (예전 방식 ?tier=DIAMOND 는 "다이아몬드 이상"으로 처리)
@@ -1180,6 +1181,13 @@ async function dropOldPatchesIfRuleChanged(env) {
   return true;
 }
 
+// 이번 회차 차례인 티어 묶음에서 가장 오래전에 본 사람. 그 묶음에 아무도 없으면 전체에서 위 티어 먼저
+async function pickPlayer(env, now) {
+  const turn = TIER_TURNS[Math.floor(now / 60e3) % TIER_TURNS.length];
+  return await env.DB.prepare(`SELECT puuid, tier FROM players WHERE ${TIER_ORDER} = ? ORDER BY checked ASC LIMIT 1`).bind(turn).first()
+    || await env.DB.prepare(`SELECT puuid, tier FROM players ORDER BY ${TIER_ORDER}, checked ASC LIMIT 1`).first();
+}
+
 async function collectOnce(env, now) {
   const r = ROUTES[env.STATS_REGION || 'kr'];
   const perRun = parseInt(env.MATCHES_PER_RUN || '12', 10);
@@ -1206,13 +1214,7 @@ async function collectOnce(env, now) {
     return;
   }
 
-  // 티어 차례: 마스터 이상(챌린저·그마·마스터)을 먼저 다 보고, 그다음 다이아몬드, 그 아래로 하나씩.
-  // "다 봤다" = 그 티어 플레이어를 모두 최근 TIER_FRESH 안에 확인함. 위 티어가 다시 오래되면 위부터 다시
-  const stale = await env.DB
-    .prepare(`SELECT puuid, tier FROM players WHERE checked < ? ORDER BY ${TIER_ORDER}, checked ASC LIMIT 1`)
-    .bind(now - TIER_FRESH).first();
-  // 모든 티어를 다 봤으면 가장 오래전에 본 사람부터 (위 티어 우선)
-  const first = stale || await env.DB.prepare(`SELECT puuid, tier FROM players ORDER BY ${TIER_ORDER}, checked ASC LIMIT 1`).first();
+  const first = await pickPlayer(env, now);
   if (!first) return;
   const tier = first.tier;
 

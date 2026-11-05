@@ -15,7 +15,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
   `import { UNIT_FORMS, FORM_UNIT_TRAITS, FORM_EMBLEMS } from ${JSON.stringify(new URL('src/unit-forms.js', root).href)};\n` +
-  src + '\nexport { save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, TIER_FRESH };\n';
+  src + '\nexport { save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, pickPlayer };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
@@ -256,20 +256,16 @@ const oldLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_units WHERE
 const curLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_units WHERE patch = '18.5c'")).rows[0].n);
 ok(droppedOld && oldLeft === 0 && curLeft === unitsAfter && !(await w.dropOldPatchesIfRuleChanged(env)), `지난 패치 기록 삭제: 남은 지난 패치 ${oldLeft}개, 18.5c 챔피언 ${curLeft}개`);
 
-// 수집 차례: 마스터 이상 중 오래된 사람 먼저, 마스터 이상을 다 봤으면(12시간 안) 다이아몬드, 그다음 에메랄드…
+// 수집 차례: 회차(분)마다 티어 묶음을 돌아가며 고르고, 그 묶음에서 오래전에 본 사람 먼저. 차례 묶음에 아무도 없으면 위 티어 먼저
 {
-  const now = Date.now(), old = now - w.TIER_FRESH - 1;
-  await pgl.query("INSERT INTO players (puuid, checked, tier) VALUES ('d', $1, 'DIAMOND'), ('e', $1, 'EMERALD'), ('m', $2, 'MASTER'), ('c', $2, 'CHALLENGER')", [old, now]);
-  const pick = async () => (await pgl.query(`SELECT puuid FROM players WHERE checked < $1 ORDER BY ${w.TIER_ORDER}, checked ASC LIMIT 1`, [now - w.TIER_FRESH])).rows[0]?.puuid;
-  const p1 = await pick();
-  await pgl.query("UPDATE players SET checked = $1 WHERE puuid = 'm'", [old - 5]);
-  const p2 = await pick();
-  await pgl.query("UPDATE players SET checked = $1 WHERE puuid = 'd'", [now]);
-  await pgl.query("UPDATE players SET checked = $1 WHERE puuid = 'm'", [now]);
-  const p3 = await pick();
-  ok(p1 === 'd' && p2 === 'm' && p3 === 'e', `수집 차례: 마스터 이상 다 봄→다이아(${p1}), 마스터 오래됨→마스터(${p2}), 다이아까지 다 봄→에메랄드(${p3})`);
+  const now = Date.now(), base = Math.floor(now / 60e3 / 12) * 12 * 60e3; // 차례 0번 회차
+  await pgl.query("INSERT INTO players (puuid, checked, tier) VALUES ('d', 5, 'DIAMOND'), ('e', 5, 'EMERALD'), ('m', 9, 'MASTER'), ('c', 1, 'CHALLENGER'), ('p', 5, 'PLATINUM')");
+  const pick = async n => (await w.pickPlayer(env, base + n * 60e3)).puuid;
+  const got = [await pick(0), await pick(1), await pick(2), await pick(3), await pick(6)];
+  ok(got.join() === 'c,d,e,p,c', `수집 차례: 마스터 이상→다이아→에메랄드→플래티넘, 골드 차례인데 골드가 없으면 위 티어(${got})`);
   await pgl.query("DELETE FROM players");
 }
+
 
 // 수집 기간: 지금 패치(18.5c)만 계속 (목표 없음)
 await w.setMeta(env, 'tft_set', 18).run();
