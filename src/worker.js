@@ -551,9 +551,6 @@ function tiersFrom(url) {
 const inList = arr => arr.map(() => '?').join(',');
 
 const STAT_TABLES = {
-  units: { table: 't_units', extra: ', SUM(three_star) AS three_star' },
-  items: { table: 't_items', extra: '' },
-  augments: { table: 't_augments', extra: '' },
   decks: { table: 't_decks', extra: ', MAX(sample) AS sample, MAX(traits) AS traits, ' + ['lv7', 'lv8', 'lv9', 'lv10', 's1', 's2', 's3'].map(c => `SUM(${c}) AS ${c}`).join(', ') },
 };
 
@@ -920,7 +917,6 @@ async function status(env) {
     await time('selectParam2', 'SELECT CAST(? AS INTEGER) AS x', [2]);
     await time('patches', `SELECT patch, SUM(matches) AS matches FROM t_patches WHERE tier IN (${inList(tiers)}) GROUP BY patch`, tiers);
     await time('decks', `SELECT id, SUM(games) AS games FROM t_decks WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY id HAVING SUM(games) >= 3`, [patch, ...tiers]);
-    await time('units', `SELECT id, SUM(games) AS games FROM t_units WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY id`, [patch, ...tiers]);
     await time('emblemItems', `SELECT item, deck, unit, SUM(n) AS n FROM t_deck_unit_items WHERE patch = ? AND tier IN (${inList(tiers)}) AND item LIKE '%Emblem%' GROUP BY item, deck, unit`, [patch, ...tiers]);
     await time('deckUnitItems', `SELECT COUNT(*) FROM t_deck_unit_items WHERE patch = ?`, [patch]);
     await time('deckExamples', `SELECT deck FROM deck_examples WHERE patch = ? LIMIT 50`, [patch]);
@@ -1054,7 +1050,7 @@ async function deck(url, env) {
 const SNAP_TIERS = TIERS.slice(0, TIERS.indexOf('DIAMOND') + 1).join(',');
 // 순위 모양이 바뀌면 이 앞머리를 바꿈 → 예전 모양으로 저장된 순위를 쓰지 않음 (덱 묶기부터 v2)
 const SNAP_KEY = 'v2:';
-const SNAP_PATHS = ['decks', 'units', 'items'].map(type => `/api/stats?type=${type}&tiers=${SNAP_TIERS}`);
+const SNAP_PATHS = ['decks'].map(type => `/api/stats?type=${type}&tiers=${SNAP_TIERS}`);
 
 async function saveSnapshots(env) {
   for (const path of SNAP_PATHS) {
@@ -1090,7 +1086,7 @@ const SEEN_KEEP_DAYS = 30;
 // - 이미 본 게임 목록: 30일 지난 것 (중복 확인에는 최근 게임만 필요)
 // - 지금 세트보다 이전 세트의 통계와 덱 보드 예시 (세트가 바뀌면 챔피언·특성이 달라져서 필요 없음)
 // 패치별로 쌓는 통계 표 (패치를 지울 때 함께 지움)
-const PATCH_TABLES = ['t_patches', 't_units', 't_items', 't_augments', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_unit_item_pairs', 't_unit_builds', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples'];
+const PATCH_TABLES = ['t_patches', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_unit_item_pairs', 't_unit_builds', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples'];
 const PATCH_KEEP_AFTER_NEXT = 1 * 86400e3;
 
 // 패치 시작 시각: 일정표(PATCHES)에 있으면 그 날짜, 없으면(18.6처럼 자동으로 붙은 번호) 처음 본 시각을 meta에 적어 두고 씀
@@ -1306,25 +1302,20 @@ function addMatch(agg, m, patchState) {
   }
   const patch = patchForTime(i.game_datetime, patchState);
   if (!patch) return;
-  if (!agg.has(patch)) agg.set(patch, { matches: 0, units: new Map(), items: new Map(), decks: new Map(), augments: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), itemPairs: new Map(), unitBuilds: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), deckTraits: new Map(), examples: [] });
+  if (!agg.has(patch)) agg.set(patch, { matches: 0, decks: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), itemPairs: new Map(), unitBuilds: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), deckTraits: new Map(), examples: [] });
   const a = agg.get(patch);
   a.matches++;
   // 게임 데이터에 어떤 항목이 오는지 상태 확인용으로 기록 (증강 포함 여부 등)
   agg.fields = Object.keys(i.participants[0] || {}).join(',');
   for (const p of i.participants) {
-    for (const aug of p.augments || []) bump(a.augments, aug, p.placement, 0);
     const place = p.placement;
     const units = p.units || [];
     const counted = new Set();
     for (const u of units) {
-      // 럭스는 형태별(DA_18_Lux_Inferno …)로: 챔피언 순위·챔피언별 아이템·유물 짝·3신기 모두 같은 id
+      // 럭스는 형태별(DA_18_Lux_Inferno …)로: 챔피언별 아이템·유물 짝·3신기 모두 같은 id
       const uid = unitForm(u.character_id, p);
       const first = !counted.has(u.character_id);
-      if (first) {
-        counted.add(u.character_id);
-        bump(a.units, uid, place, u.tier === 3 ? 1 : 0);
-      }
-      for (const item of u.itemNames || []) bump(a.items, item, place, 0);
+      if (first) counted.add(u.character_id);
       // 챔피언별 아이템: 같은 아이템을 두 개 들어도 한 번만 셈 (사용률이 100%를 넘지 않게).
       // 아이템 이름 '' 줄은 그 챔피언이 나온 판 수 (사용률의 분모. 아이템 기록을 모은 뒤부터만 세어야 맞음)
       const itemKeys = new Set(u.itemNames || []);
@@ -1520,15 +1511,6 @@ async function save(env, agg, done, now, patchState, tier) {
   for (const [patch, a] of agg) {
     stmts.push(...bulkInsert(db, 'INSERT INTO t_patches (patch, tier, matches, updated)', 4, [[patch, tier, a.matches, now]],
       'ON CONFLICT(patch, tier) DO UPDATE SET matches = t_patches.matches + excluded.matches, updated = excluded.updated'));
-    stmts.push(...bulkInsert(db, `INSERT INTO t_units (patch, tier, id, ${STAT}, three_star)`, 8,
-      [...a.units].map(([id, s]) => [patch, tier, id, s.games, s.place_sum, s.top4, s.wins, s.extra]),
-      `ON CONFLICT(patch, tier, id) DO UPDATE SET ${addTo('t_units')}, three_star = t_units.three_star + excluded.three_star`));
-    stmts.push(...bulkInsert(db, `INSERT INTO t_items (patch, tier, id, ${STAT})`, 7,
-      [...a.items].map(([id, s]) => [patch, tier, id, s.games, s.place_sum, s.top4, s.wins]),
-      `ON CONFLICT(patch, tier, id) DO UPDATE SET ${addTo('t_items')}`));
-    stmts.push(...bulkInsert(db, `INSERT INTO t_augments (patch, tier, id, ${STAT})`, 7,
-      [...a.augments].map(([id, s]) => [patch, tier, id, s.games, s.place_sum, s.top4, s.wins]),
-      `ON CONFLICT(patch, tier, id) DO UPDATE SET ${addTo('t_augments')}`));
     const deckCols = ['level_sum', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', ...OPS_COLS];
     // 시너지는 처음 본 보드 것을 저장 (예전 줄은 비어 있으면 채움)
     stmts.push(...bulkInsert(db, `INSERT INTO t_decks (patch, tier, id, ${STAT}, sample, traits, ${deckCols.join(', ')})`, 9 + deckCols.length,

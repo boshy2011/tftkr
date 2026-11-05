@@ -80,8 +80,6 @@ ok(typeof d0.games === 'number', '숫자가 문자열이 아니라 숫자로 옴
 ok(d0.id.endsWith('|TFT18_Sett'), `메인 캐리는 딜템 든 2코스트 3성(리롤): ${d0.id}`);
 ok(JSON.parse(d0.traits || '[]')[0]?.id === 'TFT18_Brawler', `덱 시너지 저장: ${d0.traits}`);
 
-const u = await read(await w.stats(new URL('https://x/api/stats?type=units&tiers=DIAMOND,MASTER'), env));
-ok(u.rows.length === 2 && u.rows.find(r => r.id === 'TFT18_Sett').three_star === 16, `챔피언 통계와 3성: ${JSON.stringify(u.rows.map(r => [r.id, r.games, r.three_star]))}`);
 
 const dd = await read(await w.deck(new URL(`https://x/api/deck?patch=18.5c&tiers=DIAMOND&id=${encodeURIComponent(d0.id)}`), env));
 ok(dd.hist.reduce((a, b) => a + b, 0) === 16 && dd.examples.length === 4, `덱 상세: 등수분포 ${dd.hist}, 예시 보드 ${dd.examples.length}개`);
@@ -215,8 +213,7 @@ ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.game
     p.traits = b.traits.map(([name, n]) => ({ name, num_units: n, style: 1, tier_current: 1 }));
   });
   w.addMatch(agg, m5, patchState);
-  const u = agg.get('18.5c').units;
-  const games = id => (u.get(id) || {}).games || 0;
+  const games = id => (agg.get('18.5c').unitItems.get(id + '\n') || {}).n || 0;
   ok(games('DA_18_Lux_Inferno') === 4 && games('DA_Lux18_Base') === 2 && games('DA_Lux18_Blossom') === 1 && games('DA_18_Lux_Moonbeam') === 1,
     `럭스 형태: 지옥불 ${games('DA_18_Lux_Inferno')} / 그냥 럭스 ${games('DA_Lux18_Base')} / 개화 ${games('DA_Lux18_Blossom')} / 달빛 ${games('DA_18_Lux_Moonbeam')}`);
   // 아이템 기록도 형태별로 쌓이고, 기본 럭스로 찾으면(챔피언으로 보기) 형태별 기록을 합쳐서 럭스 한 줄로
@@ -241,19 +238,19 @@ const back = await db.prepare('SELECT CAST(? AS TEXT) AS v, CAST(? AS INTEGER) A
 ok(back.v === tricky && back.n === 42 && Number((await pgl.query('SELECT COUNT(*) AS n FROM meta')).rows[0].n) > 0, `값 넣기 안전: ${JSON.stringify(back)}`);
 
 // 덱 규칙이 바뀌면 덱 통계만 한 번 지움 (챔피언 통계는 그대로), 두 번째는 지우지 않음
-const unitsBefore = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_units')).rows[0].n);
+const unitsBefore = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_unit_items')).rows[0].n);
 const firstReset = await w.resetDecksIfRuleChanged(env);
 const decksLeft = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_decks')).rows[0].n) + Number((await pgl.query('SELECT COUNT(*) AS n FROM deck_examples')).rows[0].n);
-const unitsAfter = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_units')).rows[0].n);
+const unitsAfter = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_unit_items')).rows[0].n);
 ok(firstReset && decksLeft === 0 && unitsAfter === unitsBefore && !(await w.resetDecksIfRuleChanged(env)), `덱 규칙 변경 시 덱 통계 초기화: 남은 덱 ${decksLeft}, 챔피언 ${unitsBefore}→${unitsAfter}`);
 
 
 // 지금 패치(18.5c) 말고 다른 패치 기록만 한 번 지움
-await pgl.query("INSERT INTO t_units (patch, tier, id, games, place_sum, top4, wins) VALUES ('18.5b', 'MASTER', 'TFT18_Sett', 1, 1, 1, 1)");
+await pgl.query("INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum) VALUES ('18.5b', 'MASTER', 'TFT18_Sett', '', 1, 1)");
 await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('18.5b', 'MASTER', 1, 0)");
 const droppedOld = await w.dropOldPatchesIfRuleChanged(env);
-const oldLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_units WHERE patch <> '18.5c'")).rows[0].n) + Number((await pgl.query("SELECT COUNT(*) AS n FROM t_patches WHERE patch <> '18.5c'")).rows[0].n);
-const curLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_units WHERE patch = '18.5c'")).rows[0].n);
+const oldLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_unit_items WHERE patch <> '18.5c'")).rows[0].n) + Number((await pgl.query("SELECT COUNT(*) AS n FROM t_patches WHERE patch <> '18.5c'")).rows[0].n);
+const curLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_unit_items WHERE patch = '18.5c'")).rows[0].n);
 ok(droppedOld && oldLeft === 0 && curLeft === unitsAfter && !(await w.dropOldPatchesIfRuleChanged(env)), `지난 패치 기록 삭제: 남은 지난 패치 ${oldLeft}개, 18.5c 챔피언 ${curLeft}개`);
 
 // 수집 차례: 회차(분)마다 티어 묶음을 돌아가며 고르고, 그 묶음에서 오래전에 본 사람 먼저. 차례 묶음에 아무도 없으면 위 티어 먼저
@@ -278,22 +275,22 @@ await pgl.query("DELETE FROM t_patches WHERE tier = 'GOLD'");
 
 // 정리: 세트 19가 시작됐다고 치고, 오래된 게임 목록과 세트 18 통계가 지워지는지
 await pgl.query("INSERT INTO seen (id, created) VALUES ('KR_old', $1)", [Date.now() - 40 * 86400e3]);
-await pgl.query("INSERT INTO t_units (patch, tier, id, games, place_sum, top4, wins) VALUES ('19.1', 'DIAMOND', 'TFT19_X', 1, 1, 1, 1)");
+await pgl.query("INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum) VALUES ('19.1', 'DIAMOND', 'TFT19_X', '', 1, 1)");
 await w.setMeta(env, 'tft_set', 19).run();
 const cleaned = await w.cleanup(env, Date.now());
 const left = async t => Number((await pgl.query(`SELECT COUNT(*) AS n FROM ${t}`)).rows[0].n);
-ok(cleaned && await left('t_decks') === 0 && await left('deck_examples') === 0 && await left('t_deck_units') === 0 && await left('t_deck_unit_items') === 0 && await left('t_unit_items') === 0 && await left('t_unit_item_pairs') === 0 && await left('t_units') === 1,
-  `세트 바뀌면 지난 세트 정리: 덱 ${await left('t_decks')}, 보드 예시 ${await left('deck_examples')}, 챔피언(19.1만 남음) ${await left('t_units')}`);
+ok(cleaned && await left('t_decks') === 0 && await left('deck_examples') === 0 && await left('t_deck_units') === 0 && await left('t_deck_unit_items') === 0 && await left('t_unit_item_pairs') === 0 && await left('t_unit_items') === 1,
+  `세트 바뀌면 지난 세트 정리: 덱 ${await left('t_decks')}, 보드 예시 ${await left('deck_examples')}, 챔피언 아이템(19.1만 남음) ${await left('t_unit_items')}`);
 ok(await left('seen') === 3, `30일 지난 게임 기록 삭제: 남은 ${await left('seen')}개`);
 ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 않음');
 
 // 지난 패치 정리: 새 패치가 나오고 하루 지나면 바로 앞 패치를 지움 (최신 패치는 항상 남김)
 {
   await w.setMeta(env, 'tft_set', 18).run();
-  await pgl.query("DELETE FROM t_patches"); await pgl.query("DELETE FROM t_units");
-  for (const p of ['18.5', '18.5b', '18.5c']) await pgl.query("INSERT INTO t_units (patch, tier, id, games, place_sum, top4, wins) VALUES ($1, 'DIAMOND', 'TFT18_X', 1, 1, 1, 1)", [p]);
+  await pgl.query("DELETE FROM t_patches"); await pgl.query("DELETE FROM t_unit_items");
+  for (const p of ['18.5', '18.5b', '18.5c']) await pgl.query("INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum) VALUES ($1, 'DIAMOND', 'TFT18_X', '', 1, 1)", [p]);
   for (const p of ['18.5', '18.5b', '18.5c']) await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ($1, 'DIAMOND', 1, 0)", [p]);
-  const patchesLeft = async () => (await pgl.query('SELECT DISTINCT patch FROM t_units ORDER BY patch')).rows.map(r => r.patch).join(',');
+  const patchesLeft = async () => (await pgl.query('SELECT DISTINCT patch FROM t_unit_items ORDER BY patch')).rows.map(r => r.patch).join(',');
   const kst = d => Date.parse(d + 'T06:00:00+09:00');
   const run = async now => { await w.setMeta(env, 'cleanup_at', 0).run(); await w.cleanup(env, now); return patchesLeft(); };
   // 18.5c 시작(10/28) 12시간 뒤: 18.5c가 하루 안 됐으니 18.5b는 남고, 18.5(다음 18.5b가 10/23)는 지움
@@ -301,7 +298,7 @@ ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 �
   // 18.5c 시작 하루 뒤: 18.5b도 지움
   const b = await run(kst('2026-10-29'));
   // 18.6 처음 등장(일정표에 없음): 처음 본 시각 기준 하루 뒤에 18.5c 지움
-  await pgl.query("INSERT INTO t_units (patch, tier, id, games, place_sum, top4, wins) VALUES ('18.6', 'DIAMOND', 'TFT18_X', 1, 1, 1, 1)");
+  await pgl.query("INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum) VALUES ('18.6', 'DIAMOND', 'TFT18_X', '', 1, 1)");
   await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('18.6', 'DIAMOND', 1, 0)");
   const c = await run(kst('2026-11-11'));
   const d = await run(kst('2026-11-12'));

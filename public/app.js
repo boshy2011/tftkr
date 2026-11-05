@@ -964,7 +964,6 @@
   /* ---------- 순위 (서버 통계) ---------- */
   const VIEWS = {
     decks: { type: 'decks', noun: '덱' },
-    items: { type: 'items', noun: '아이템' },
   };
   // 덱 운영 방식: 최종 보드에 1·2·3코스트 3성이 자주 있으면 리롤덱.
   // 아니면 9렙 덱 = 핵심 챔피언에 5코스트가 2명 이상이거나(5코스트를 여럿 찾으려면 9렙이 필요)
@@ -993,13 +992,9 @@
     if ((r.five || 0) >= 2) return 'l9';
     return (lv[2] + lv[3]) / total >= 0.7 ? 'l9' : 'l8';
   }
-  // 아이템 종류 (Riot 아이템 ID로 구분). 재료 아이템과 물약은 순위에서 뺌
-  const ITEM_CATS = [['all', '전체'], ['normal', '일반'], ['artifact', '유물'], ['radiant', '찬란한 아이템'], ['emblem', '상징']];
-  const itemCat = id => /Component_|Potion|Tutorial/i.test(id) ? null
-    : /Radiant/i.test(id) ? 'radiant' : /Artifact|Ornn/i.test(id) ? 'artifact' : /Emblem/i.test(id) ? 'emblem' : 'normal';
   const view = {};
   Object.keys(VIEWS).forEach(k => {
-    view[k] = { data: null, patch: '', sort: 'avg', q: '', cost: 0, cat: load('tft.itemcat', 'normal'), loading: false, open: new Set(), details: {} };
+    view[k] = { data: null, patch: '', sort: 'avg', q: '', loading: false, open: new Set(), details: {} };
   });
 
   // 랭크 티어 필터 (모든 순위 페이지가 같은 값을 씀). 체크한 티어들의 게임을 합쳐서 보여 줌
@@ -1158,7 +1153,6 @@
     set('게임 수', d.games.toLocaleString());
   }
 
-  const CHAMP_MIN_GAMES = 50;
   // 판 수 기준을 패치 게임 수에 맞춤: 패치 초반(게임이 FULL_GAMES판보다 적을 때)은 낮은 기준(low판),
   // FULL_GAMES판이 넘으면 원래 기준(full판)
   const FULL_GAMES = 5000;
@@ -1172,40 +1166,24 @@
     if (k === 'decks') noteStyles(d.rows);
     let rows = d.rows.map(r => {
       const o = { id: r.id, games: r.games, avg: r.place_sum / r.games, top4: r.top4 / r.games, win: r.wins / r.games };
-      if (k === 'champs') {
-        // 럭스 형태 줄(DA_18_Lux_Inferno …)은 "럭스(지옥불)"처럼 형태 이름으로, 그림은 기본 럭스 그림
-        const info = champ(r.id), form = champInfo[champKey(r.id)];
-        Object.assign(o, { name: form && form.name.includes('(') ? form.name : info.name, img: info.img, cost: info.cost || 0, three: (r.three_star || 0) / r.games });
-      } else if (k === 'items' || k === 'augs') {
-        const info = k === 'items' ? item(r.id) : augment(r.id);
-        // 증강으로 받는 상징(…Augment)은 일반 상징과 이름이 같아서 "(증강)"을 붙여 구분
-        Object.assign(o, { name: info.name + (k === 'items' && isAugEmblem(r.id) ? ' (증강)' : ''), img: info.img });
-      } else {
-        const [traitId, carryId] = r.id.split('|');
-        const t = trait(traitId), c = carryId && carryId !== '-' ? champ(carryId) : null;
-        let sample = [];
-        try { sample = JSON.parse(r.sample || '[]'); } catch (e) {}
-        let traits = [];
-        try { traits = JSON.parse(r.traits || '[]'); } catch (e) {}
-        traits.forEach(x => { if (x.id === traitId) x.main = true; });
-        const style = deckStyle(r);
-        // 자주 나온 챔피언 순(서버 units)이 있으면 그걸로, 없으면 첫 보드 샘플
-        if (r.units && r.units.length) sample = r.units.map(u => u.id);
-        Object.assign(o, { name: t.name + (c ? ' · ' + c.name : ''), trait: t, carry: c, sample, traits, style, slots: deckSlots(style, r), stars3: r.stars3, emblems: r.emblems });
-      }
+      const [traitId, carryId] = r.id.split('|');
+      const t = trait(traitId), c = carryId && carryId !== '-' ? champ(carryId) : null;
+      let sample = [];
+      try { sample = JSON.parse(r.sample || '[]'); } catch (e) {}
+      let traits = [];
+      try { traits = JSON.parse(r.traits || '[]'); } catch (e) {}
+      traits.forEach(x => { if (x.id === traitId) x.main = true; });
+      const style = deckStyle(r);
+      // 자주 나온 챔피언 순(서버 units)이 있으면 그걸로, 없으면 첫 보드 샘플
+      if (r.units && r.units.length) sample = r.units.map(u => u.id);
+      Object.assign(o, { name: t.name + (c ? ' · ' + c.name : ''), trait: t, carry: c, sample, traits, style, slots: deckSlots(style, r), stars3: r.stars3, emblems: r.emblems });
       return o;
     });
-    if (k === 'items') rows = rows.filter(r => { const c = itemCat(r.id); return c && (v.cat === 'all' || c === v.cat); });
     // 덱은 챔피언 이름으로 찾음: 그 챔피언이 덱 그림에 들어 있는 덱을 모두 보여 줌
     const q = (v.q || '').trim();
     if (q && k === 'decks') rows = rows.filter(r => deckShownIds(r).some(id => searchHit(champSearchText(champ(id).name), q)));
-    else if (q) rows = rows.filter(r => searchHit(k === 'items' ? itemSearchText(r.name) : k === 'champs' ? champSearchText(r.name) : r.name, q));
-    // 판 수가 너무 적은 줄(막 모이기 시작한 럭스 형태 등)은 등수가 들쭉날쭉해서 빼고 보여 줌
-    if (k === 'champs') rows = rows.filter(r => r.games >= CHAMP_MIN_GAMES);
-    // 형태가 여러 개인 챔피언(럭스)은 형태를 모르는 "그냥 럭스" 줄은 빼고 형태별 줄만
-    if (k === 'champs') rows = rows.filter(r => !hasForms(r.id));
-    if (k === 'champs' && v.cost) rows = rows.filter(r => r.cost === v.cost);
-    const dir = { avg: 1, top4: -1, win: -1, games: -1, three: -1 }[v.sort] || 1;
+    else if (q) rows = rows.filter(r => searchHit(r.name, q));
+    const dir = { avg: 1, top4: -1, win: -1, games: -1 }[v.sort] || 1;
     rows.sort((a, b) => dir * (a[v.sort] - b[v.sort]) || (b.games - a.games));
     return rows;
   }
@@ -1226,11 +1204,6 @@
         '<span class="sv-patch">패치 ' + esc(((d.patches || []).find(p => p.patch === d.patch) || {}).display || d.patch) + '</span>' +
         (d.updated ? '<span class="sv-info">' + ago(d.updated) + ' 업데이트</span>' : '') +
       '</div>' +
-      // 코스트·아이템 종류 버튼은 선택 상자 아래 줄에 따로
-      (k === 'champs' ? '<div class="cost-filter sv-filters">' + [0, 1, 2, 3, 4, 5].map(c =>
-        '<button type="button" data-cost="' + c + '" aria-pressed="' + (v.cost === c) + '"' + (c ? ' style="--tc:' + COST_VAR(c) + '"' : '') + '>' + (c ? c + '코' : '전체') + '</button>').join('') + '</div>' : '') +
-      (k === 'items' ? '<div class="cost-filter sv-filters">' + ITEM_CATS.map(c =>
-        '<button type="button" data-cat="' + c[0] + '" aria-pressed="' + (v.cat === c[0]) + '">' + c[1] + '</button>').join('') + '</div>' : '') +
       '<div class="scroll" id="svtbl-' + k + '"></div>' +
       '<div class="hint">평균 등수가 낮을수록 좋아요 (1~8등). 게임 수가 적으면 숫자가 크게 흔들려요.</div>' +
       '</div>';
@@ -1239,13 +1212,6 @@
     bindTierSelect(k);
     // 검색창은 그대로 두고 표만 다시 그려야 한글 입력(조합 중인 글자)이 깨지지 않음
     $('svq-' + k).addEventListener('input', e => { v.q = e.target.value; renderTable(k); });
-    const pick = (attr, set) => box.querySelectorAll('[' + attr + ']').forEach(b => b.addEventListener('click', () => {
-      set(b.getAttribute(attr));
-      box.querySelectorAll('[' + attr + ']').forEach(x => x.setAttribute('aria-pressed', x === b));
-      renderTable(k);
-    }));
-    pick('data-cost', c => { v.cost = Number(c); });
-    pick('data-cat', c => { v.cat = c; save('tft.itemcat', c); });
   }
 
   // 순위 표만 다시 그림 (검색·정렬·필터를 바꿀 때)
@@ -1258,7 +1224,7 @@
     let h = '<table class="stat-table st-' + k + '"><thead><tr>' +
         '<th class="l" style="text-align:center">#</th>' + (k === 'decks' ? '<th class="l">유형</th>' : '') + '<th class="l">' + VIEWS[k].noun + '</th>' +
         (k === 'decks' ? '<th class="l">자주 나온 구성 · 시너지</th>' : '') +
-        th('avg', '평균 등수') + th('top4', '순방률') + th('win', '1등률') + (k === 'champs' ? th('three', '3성률') : '') + th('games', '게임 수') +
+        th('avg', '평균 등수') + th('top4', '순방률') + th('win', '1등률') + th('games', '게임 수') +
       '</tr></thead><tbody>';
 
     if (!rows.length) h += '<tr><td colspan="8" style="text-align:center;color:var(--muted);font-family:var(--body);padding:24px">조건에 맞는 ' + VIEWS[k].noun + '이(가) 없어요.' + (k === 'decks' ? ' 최소 판수를 낮춰 보세요.' : '') + '</td></tr>';
@@ -1283,7 +1249,6 @@
         (k === 'decks' ? '<td class="l c-comp"><div class="deck-comp">' + deckUnits(r.sample, r.traits, r.style, r.stars3, r.emblems, r.slots) + traitChips(withoutSolo(r.traits, soloOwners(r.traits, deckShownIds(r))), 30, null, '', true) + '</div></td>' : '') +
         // 휴대폰에서는 표 대신 카드로 보여서, 숫자 칸마다 이름(data-label)을 붙여 둠
         '<td class="c-stat ' + avgCls + '" data-label="평균 등수"><b>' + r.avg.toFixed(2) + '</b></td><td class="c-stat" data-label="순방률">' + pct(r.top4) + '</td><td class="c-stat" data-label="1등률">' + pct(r.win) + '</td>' +
-        (k === 'champs' ? '<td class="c-stat" data-label="3성률">' + pct(r.three) + '</td>' : '') +
         '<td class="c-stat" data-label="게임 수">' + r.games.toLocaleString() + '</td></tr>'; // 펼치기 화살표는 뺌 (덱 줄을 누르면 펼쳐짐)
       if (open) h += detailRowHtml(v, r.id, true);
     });

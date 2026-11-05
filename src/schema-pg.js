@@ -1,9 +1,13 @@
 // Supabase(Postgres) 표. 서버가 처음 연결할 때 없으면 만듦
 // 시각(ms)은 32비트를 넘으므로 BIGINT
 // 표 구조를 바꾸면 이 번호를 올림 → 다음 수집 때 한 번만 아래 SQL을 실행
-export const SCHEMA_VERSION = '10';
+export const SCHEMA_VERSION = '11';
 
 export const PG_SCHEMA = `
+-- 챔피언·아이템·증강 순위 통계는 화면에서 쓰지 않아서 지움 (2026-11-05)
+DROP TABLE IF EXISTS t_units;
+DROP TABLE IF EXISTS t_items;
+DROP TABLE IF EXISTS t_augments;
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 
 CREATE TABLE IF NOT EXISTS players (puuid TEXT PRIMARY KEY, checked BIGINT NOT NULL DEFAULT 0, tier TEXT);
@@ -16,24 +20,8 @@ CREATE TABLE IF NOT EXISTS t_patches (
   PRIMARY KEY (patch, tier)
 );
 
-CREATE TABLE IF NOT EXISTS t_units (
-  patch TEXT NOT NULL, tier TEXT NOT NULL, id TEXT NOT NULL,
-  games INTEGER NOT NULL, place_sum INTEGER NOT NULL, top4 INTEGER NOT NULL, wins INTEGER NOT NULL,
-  three_star INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (patch, tier, id)
-);
 
-CREATE TABLE IF NOT EXISTS t_items (
-  patch TEXT NOT NULL, tier TEXT NOT NULL, id TEXT NOT NULL,
-  games INTEGER NOT NULL, place_sum INTEGER NOT NULL, top4 INTEGER NOT NULL, wins INTEGER NOT NULL,
-  PRIMARY KEY (patch, tier, id)
-);
 
-CREATE TABLE IF NOT EXISTS t_augments (
-  patch TEXT NOT NULL, tier TEXT NOT NULL, id TEXT NOT NULL,
-  games INTEGER NOT NULL, place_sum INTEGER NOT NULL, top4 INTEGER NOT NULL, wins INTEGER NOT NULL,
-  PRIMARY KEY (patch, tier, id)
-);
 
 CREATE TABLE IF NOT EXISTS t_decks (
   patch TEXT NOT NULL, tier TEXT NOT NULL, id TEXT NOT NULL,
