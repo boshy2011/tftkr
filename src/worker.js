@@ -739,7 +739,8 @@ async function emblems(url, env) {
   if (!patch) return json({ patch: null, emblems: [], decks: {} });
   // 덱 순위와 같은 묶음으로 셈 (목록에 없는 아주 적게 나온 덱은 뺌).
   // 아래 쿼리들은 원래 덱을 DB 안에서 묶은 덱으로 바꿔 합친 뒤, 화면에 쓰는 줄만 받음 (예전엔 수만 줄을 받아 서버에서 합쳤음)
-  const groups = await deckGroups(env, patch, tiers, await patchMatches(env, patch, tiers));
+  const matches = await patchMatches(env, patch, tiers);
+  const groups = await deckGroups(env, patch, tiers, matches);
   const map = groupMapSql(groups.of);
   // 상징 → 덱 → 그 상징을 든 챔피언(holders: 든 판 수·그때 등수 합, 많이 든 순 3명).
   // 상징마다 많이 든 덱 40개까지 (여러 상징을 같이 고르면 겹치는 덱을 찾으므로 넉넉히). uses = 그 상징을 든 판 수 (모든 묶은 덱)
@@ -809,7 +810,7 @@ async function emblems(url, env) {
         if (want.has(k)) (holderItems[k] = holderItems[k] || []).push(r.item);
       });
   }
-  return json({ patch, emblems: list, decks, combos, comboHolders: comboHolderList, holderItems }, 200, 120);
+  return json({ patch, matches, emblems: list, decks, combos, comboHolders: comboHolderList, holderItems }, 200, 120);
 }
 
 /* ---------- 유물 추천 ---------- */
@@ -839,7 +840,7 @@ async function artifacts(url, env) {
   }
   // 아이템 기록이 없는 챔피언(판 수 0)은 뺌
   for (const id of Object.keys(units)) if (!units[id].games) delete units[id];
-  return json({ patch, units }, 200, 120);
+  return json({ patch, matches: await patchMatches(env, patch, tiers), units }, 200, 120);
 }
 
 // 유물·찬란한 아이템(찬란한 물약 제외): 같이 든 아이템을 모으는 대상
@@ -867,7 +868,7 @@ async function itemPairs(url, env) {
 }
 
 // 3신기(일반 완성 아이템 3개 조합): ?unit=챔피언 (그 챔피언의 3신기) 또는 ?item=아이템 (그 아이템이 들어간 모든 챔피언의 3신기)
-// 줄마다 { unit, build: [아이템 3개], n, place_sum }. 5판 미만 조합은 보내지 않음
+// 줄마다 { unit, build: [아이템 3개], n, place_sum }. 3판 미만 조합은 보내지 않음
 async function itemBuilds(url, env) {
   const tiers = tiersFrom(url);
   const unit = url.searchParams.get('unit'), item = url.searchParams.get('item');
@@ -878,7 +879,7 @@ async function itemBuilds(url, env) {
   const ids = unit ? unitAndForms(unit) : [];
   const rows = (await env.DB
     .prepare(`SELECT ${unit ? 'CAST(? AS TEXT) AS unit' : 'unit'}, build, SUM(n) AS n, SUM(place_sum) AS place_sum FROM t_unit_builds
-      WHERE patch = ? AND tier IN (${inList(tiers)}) AND ${unit ? `unit IN (${inList(ids)})` : "('|' || build || '|') LIKE ?"} GROUP BY ${unit ? '' : 'unit, '}build HAVING SUM(n) >= 5`)
+      WHERE patch = ? AND tier IN (${inList(tiers)}) AND ${unit ? `unit IN (${inList(ids)})` : "('|' || build || '|') LIKE ?"} GROUP BY ${unit ? '' : 'unit, '}build HAVING SUM(n) >= 3`)
     .bind(...(unit ? [unit] : []), patch, ...tiers, ...(unit ? ids : ['%|' + item + '|%'])).all()).results;
   return json({ patch, builds: rows.map(r => ({ unit: r.unit, build: r.build.split('|'), n: r.n, place_sum: r.place_sum })) }, 200, 120);
 }

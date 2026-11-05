@@ -181,13 +181,13 @@ ok(merged.stars3.length === 1 && merged.stars3[0].id === 'TFT18_Sett' && gd.game
   ok(builds.length === 4 && ahri && ahri.n === 2 && radiant && radiant.build === 'DA_BlueBuff_Radiant|TFT_Item_JeweledGauntlet|TFT_Item_JeweledGauntlet' && radiant.n === 2 && emblem && emblem.n === 4,
     `3신기 집계 (같은 아이템 2개 그대로, 찬템·상징 포함): ${JSON.stringify(builds)}`);
   await w.save(env, agg, ['KR_8'], Date.now(), patchState, 'DIAMOND');
-  // 아리 3신기는 2판씩이라 API에서 빠짐(5판 이상만). 세트 3신기는 앞 테스트 게임까지 쌓여 5판 넘음
+  // 아리 3신기 중 2판짜리 둘은 API에서 빠지고(3판 이상만) 4판짜리 하나만 남음. 세트 3신기는 앞 테스트 게임까지 쌓여 3판 넘음
   const byUnit = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&unit=TFT18_Sett'), env));
   const byItem = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&item=TFT_Item_GiantSlayer'), env));
   const few = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&unit=TFT18_Ahri'), env));
   const none = await read(await w.itemBuilds(new URL('https://x/api/item-builds?tiers=DIAMOND&item=TFT_Item_Giant'), env));
   await pgl.query("DELETE FROM seen WHERE id = 'KR_8'");
-  ok(byUnit.builds.length === 1 && byUnit.builds[0].build.length === 3 && byItem.builds.length === 1 && few.builds.length === 0 && none.builds.length === 0,
+  ok(byUnit.builds.length === 1 && byUnit.builds[0].build.length === 3 && byItem.builds.length === 1 && few.builds.length === 1 && few.builds[0].n === 4 && none.builds.length === 0,
     `3신기 API: 챔피언별 ${JSON.stringify(byUnit.builds)} / 아이템별 ${byItem.builds.length}줄 / 2판짜리 ${few.builds.length}줄 / 이름 일부만 맞으면 ${none.builds.length}줄`);
 }
 

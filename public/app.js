@@ -1160,6 +1160,10 @@
   }
 
   const CHAMP_MIN_GAMES = 50;
+  // 판 수 기준을 패치 게임 수에 맞춤: 패치 초반(게임이 FULL_GAMES판보다 적을 때)은 게임 수에 비례해 낮추고(최소 low판),
+  // FULL_GAMES판이 넘으면 원래 기준(full판)
+  const FULL_GAMES = 5000;
+  const minFor = (full, low, games) => games >= FULL_GAMES ? full : Math.max(low, Math.round(full * (games || 0) / FULL_GAMES));
   const hasForms = id => {
     const key = champKey(id), c = champInfo[key];
     return !!c && Object.keys(champInfo).some(k => k !== key && k.startsWith(key) && champInfo[k].name.startsWith(c.name + '('));
@@ -1856,9 +1860,10 @@
   /* ---------- 상징 추천 ---------- */
   // 상징을 고르면 그 상징을 실제로 든 덱을 "상징을 넣은 판수"가 많은 순으로 보여 줌.
   // 상징을 든 판이 이보다 적은 덱은 숫자가 흔들려서 목록에서 뺌
-  const EMBLEM_MIN = 20;
+  // 패치 초반에는 게임이 적어서 기준을 낮춤 (minFor: 이 패치 게임 수가 FULL_GAMES판이 되면 원래 기준)
+  let EMBLEM_MIN = 20;
   // 상징 2개 이상 조합은 함께 넣은 판이 드물어서 기준을 낮춤
-  const COMBO_MIN = 10;
+  let COMBO_MIN = 10;
   // picks: 고른 상징들 (여러 개 고를 수 있음, 고른 순서대로)
   // kind: 상징을 고른 뒤 보여 줄 덱 종류 (all 전체, reroll 리롤, l8 8렙, l9 9렙)
   // open/details: 펼쳐 둔 덱과 받아 둔 덱 상세 (덱 순위와 같은 /api/deck)
@@ -2021,6 +2026,8 @@
         emView.bumps[r.id] = r.bumps;
       });
       const fits = r => picked.length > 1 || r.bumps.every(b => b.usual || r.n / Math.max(1, r.games) >= 0.06);
+      EMBLEM_MIN = minFor(20, 5, emView.data.matches);
+      COMBO_MIN = minFor(10, 3, emView.data.matches);
       const minGames = picked.length > 1 ? COMBO_MIN : EMBLEM_MIN;
       const rows = allRows.filter(r => r.minN >= minGames && fits(r)).sort((a, b) => (b.n - a.n) || (a.avgWith - b.avgWith));
       // 덱 종류 필터 (리롤·8렙·9렙): 종류마다 몇 개인지 같이 보여 줌
@@ -2211,10 +2218,11 @@
   }
   const arViews = {};
   Object.keys(AR_KINDS).forEach(k => { arViews[k] = { data: null, tiers: '', mode: 'item', pick: null, q: '', loading: false }; }); // 처음엔 앞 버튼(유물·찬템으로 보기)
-  const ART_MIN = 50; // 그 챔피언이 그 아이템을 든 판이 50판보다 적으면 숫자가 흔들려서 뺌
-  const PAIR_MIN = 10; // 같이 든 아이템: 그 조합이 10판 이상일 때만 (2026-11-02부터 모으기 시작)
+  // 아래 판 수 기준은 패치 초반에 minFor로 낮춤 (renderArtifacts에서 정함)
+  let ART_MIN = 50; // 그 챔피언이 그 아이템을 든 판이 50판보다 적으면 숫자가 흔들려서 뺌
+  let PAIR_MIN = 10; // 같이 든 아이템: 그 조합이 10판 이상일 때만 (2026-11-02부터 모으기 시작)
   const BUILD_SHOW = 4; // 줄마다 3신기는 4개까지 (PC는 한 줄, 좁은 화면은 두 줄까지. 스크롤 없음)
-  const BUILD_MIN = 10; // 3신기: 그 3개 조합이 10판 이상일 때만 (2026-11-03부터 모으기 시작)
+  let BUILD_MIN = 10; // 3신기: 그 3개 조합이 10판 이상일 때만 (2026-11-03부터 모으기 시작)
 
   async function showArtifacts(k) {
     const cfg = AR_KINDS[k], v = arViews[k], box = $(cfg.box);
@@ -2238,6 +2246,9 @@
   function renderArtifacts(k) {
     const cfg = AR_KINDS[k], v = arViews[k], isIt = cfg.isIt;
     const box = $(cfg.box), d = v.data;
+    ART_MIN = minFor(50, 10, d.matches);
+    PAIR_MIN = minFor(10, 3, d.matches);
+    BUILD_MIN = minFor(10, 3, d.matches);
     // 다시 그릴 때(3신기 기록이 늦게 도착 등) 치던 검색창에 커서를 그대로 둠
     const act = document.activeElement;
     const refocus = act && box.contains(act) && act.matches('.ar-search') ? (act.classList.contains('ar-rsearch') ? '.ar-rsearch' : '.ar-search:not(.ar-rsearch)') : null;
