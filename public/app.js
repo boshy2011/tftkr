@@ -1903,7 +1903,7 @@
     const augOf = id => d.emblems.find(e => e.id === id + 'Augment') || null;
     const effId = id => (emView.aug && augOf(id) ? id + 'Augment' : id);
     let h = '<div class="panel"><div class="sv-info" style="margin:0">패치 ' + esc(d.patch) + ' · 상징을 여러 개 골라도 돼요</div>' +
-      '<div class="em-grid">' + d.emblems.filter(e => !(isAugEmblem(e.id) && has(baseOf(e.id)))).map(e => {
+      '<div class="em-grid">' + d.emblems.filter(e => !(isAugEmblem(e.id) && has(baseOf(e.id)))).sort((a, b) => name(a.id).localeCompare(name(b.id), 'ko')).map(e => { // 상징 버튼은 가나다순
         const it = item(e.id), on = emView.picks.includes(e.id), aug = augOf(e.id);
         return '<button type="button" class="em-btn" data-emblem="' + esc(e.id) + '" aria-pressed="' + on + '">' +
           img(it.img, 'em-ico', it.name) + '<span>' + esc(name(e.id)) + '</span><small>' + (on ? '✓' : e.uses + (aug ? aug.uses : 0) + '회') + '</small></button>';
@@ -2159,7 +2159,7 @@
   // 도적의 장갑(도장)은 아무 아이템이나 무작위로 주는 아이템이라 추천에서 뺌 (찬란한 도적의 장갑 포함, 3신기에도 안 나옴)
   const NO_REC = id => /ThiefsGloves/i.test(id);
   const AR_KINDS = {
-    artifacts: { box: 'sv-artifacts', query: '', name: '유물', obj: '유물을', by: '유물로', noPairs: true, builds: true, isIt: id => /Artifact|Ornn/i.test(id) && !/Radiant/i.test(id) },
+    artifacts: { box: 'sv-artifacts', query: '', name: '유물', obj: '유물을', by: '유물로', byName: true, noPairs: true, builds: true, isIt: id => /Artifact|Ornn/i.test(id) && !/Radiant/i.test(id) },
     radiant: { box: 'sv-radiant', query: '&kind=radiant', name: '찬란한 아이템', obj: '찬란한 아이템을', by: '찬란한 아이템으로', byName: true, noPairs: true, builds: true, short: n => n.replace(/^찬란한\s*/, ''), isIt: id => /Radiant/i.test(id) && !/Potion/i.test(id) && !NO_REC(id) }, // 찬란한 물약은 뺌. 탭 이름이 이미 찬란한 아이템이라 버튼에선 '찬란한 ' 뺌 (short)
     // 유물·찬란한 아이템·일반 완성 아이템 모두: 같이 든 아이템(item-pairs) 대신 3신기 기록(builds: item-builds)을 보여 줌 (noPairs).
     // 기본은 고른 아이템 + 일반 아이템 2개로 된 3신기, 결과 칸의 유물·찬란한 아이템·상징 버튼으로 나머지 두 칸의 종류를 고름 (buildFits)
@@ -2281,7 +2281,7 @@
     } else {
       // 횟수는 짧게: 1만 이상은 "16만" (일반 아이템은 6자리라 이름이 두 줄로 밀렸음 → 찬템처럼 한 줄로). 정확한 수는 마우스를 올리면
       const shortCount = n => n >= 10000 ? Math.round(n / 10000) + '만' : n.toLocaleString();
-      // byName: 아이템 추천(일반·찬템)은 가나다순, 유물은 많이 쓴 순
+      // byName: 가나다순 (지금은 유물·아이템 추천 모두), 없으면 많이 쓴 순
       const label = n => cfg.short ? cfg.short(n) : n;
       const list = [...arts.values()].map(a => ({ ...a, info: item(a.id) }))
         .filter(a => !q || searchHit(itemSearchText(a.info.name), q))
