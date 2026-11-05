@@ -1052,15 +1052,15 @@ async function collect(env) {
   try {
     await collectOnce(env, now);
     await setMeta(env, 'last_error', '').run();
-    // 10분마다 첫 화면 순위를 미리 만들어 KV에 저장 (KV 무료 쓰기 한도: 하루 1000번 → 하루 432번)
-    if (env.SNAP && Math.floor(now / 60e3) % 10 === 0) {
-      env.step = 'snapshot';
-      await saveSnapshots(env);
-    }
   } catch (e) {
     // 어디서 났는지 알 수 있게 단계와 호출 위치 일부도 남김
     const where = String(e.stack || '').split('\n').slice(1, 4).map(s => s.trim()).join(' < ');
     await setMeta(env, 'last_error', `${new Date(now).toISOString()} [${env.step || ''}] ${e.code || ''} ${e.message} @ ${where}`.slice(0, 600)).run();
+  }
+  // 10분마다 첫 화면 순위를 미리 만들어 KV에 저장 (KV 무료 쓰기 한도: 하루 1000번 → 하루 432번).
+  // 수집이 실패해도 만듦: 안 그러면 새 패치가 되어도 첫 화면만 지난 패치 순위에 머묾
+  if (env.SNAP && Math.floor(now / 60e3) % 10 === 0) {
+    try { await saveSnapshots(env); } catch (e) { /* 다음 10분에 다시 */ }
   }
   await setMeta(env, 'last_run', now).run();
 }
