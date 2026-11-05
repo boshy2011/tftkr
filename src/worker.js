@@ -59,6 +59,7 @@ export default {
       else if (url.pathname === '/api/emblems') res = await handle(() => emblems(url, db.env));
       else if (url.pathname === '/api/artifacts') res = await handle(() => artifacts(url, db.env));
       else if (url.pathname === '/api/item-pairs') res = await handle(() => itemPairs(url, db.env));
+      else if (url.pathname === '/api/patch-notes') res = await handle(() => patchNotes(db.env));
       else if (url.pathname === '/api/item-builds') res = await handle(() => itemBuilds(url, db.env));
       else if (url.pathname === '/api/lobby-ranks') return await handle(() => lobbyRanks(request, db.env));
       else if (url.pathname === '/api/status' && url.searchParams.get('explain') === '1') return await handle(() => explainProbe(db.env));
@@ -233,6 +234,21 @@ async function findNewPatches(env, state, now) {
   } catch (e) { /* 패치 노트를 못 읽으면 핫픽스 없이 */ }
   if (stmts.length) stmts.push(setMeta(env, 'patch_extra', JSON.stringify(state.extra)));
   return stmts;
+}
+
+// 패치 노트 메뉴: 본 패치마다 시작 시각, 추가 패치(핫픽스) 시작 시각, TFT 공식 패치 노트(한국어) 주소. 최신 패치가 앞
+async function patchNotes(env) {
+  let extra = [];
+  try { extra = JSON.parse(await getMeta(env, 'patch_extra') || '[]'); } catch (e) { /* 깨진 값이면 일정표만 */ }
+  const notes = [];
+  for (const p of patchList({ extra })) {
+    const base = basePatch(p.patch);
+    let n = notes.find(x => x.patch === base);
+    if (!n) notes.push(n = { patch: base, from: p.from, hotfixes: [],
+      url: `https://teamfighttactics.leagueoflegends.com/ko-kr/news/game-updates/teamfight-tactics-patch-${base.replace('.', '-')}/` });
+    if (p.patch !== base) n.hotfixes.push({ patch: p.patch, from: p.from });
+  }
+  return json({ notes: notes.reverse() }, 200, 120);
 }
 
 function patchDisplay(patch) {

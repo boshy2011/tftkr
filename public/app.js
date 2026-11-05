@@ -964,7 +964,6 @@
   /* ---------- 순위 (서버 통계) ---------- */
   const VIEWS = {
     decks: { type: 'decks', noun: '덱' },
-    champs: { type: 'units', noun: '챔피언' },
     items: { type: 'items', noun: '아이템' },
   };
   // 덱 운영 방식: 최종 보드에 1·2·3코스트 3성이 자주 있으면 리롤덱.
@@ -1807,54 +1806,28 @@
     $('aug-list').innerHTML = h || '<div class="hint" style="text-align:center;padding:24px">조건에 맞는 증강이 없어요.</div>';
   }
 
-  /* ---------- 수호령 도감 (세트 18) ---------- */
-  // 수호령도 Riot 게임 기록에 남지 않아서 성적 대신 목록과 설명만. 같은 이름은 일반 / 강화 / 프리즘 판을 한 칸에 모음.
-  // 목록은 tools/build-wisps.mjs 로 만든 wisps.json
-  const wispView = { data: null, q: '', only: 'all' };
-  async function showWisps() {
-    const box = $('sv-wisps');
-    if (!wispView.data) {
-      box.innerHTML = '<div class="state"><span>수호령 목록을 불러오는 중…</span></div>';
+  /* ---------- 패치 노트 ---------- */
+  // 본 패치마다 시작일과 추가 패치(핫픽스) 날짜만 보여 주고, 내용은 TFT 공식 패치 노트로 연결 (/api/patch-notes)
+  let patchNotes = null;
+  async function showPatchNotes() {
+    const box = $('sv-patches');
+    if (!patchNotes) {
+      box.innerHTML = '<div class="state"><span>패치 목록을 불러오는 중…</span></div>';
       try {
-        wispView.data = await fetch((API || '') + '/wisps.json').then(r => r.json());
+        patchNotes = (await api('/api/patch-notes')).notes;
       } catch (e) {
-        box.innerHTML = errorBox('offline');
+        box.innerHTML = errorBox(e.code);
         return;
       }
     }
-    const d = wispView.data;
-    box.innerHTML = '<div class="panel">' +
-      '<div class="sv-bar">' +
-        '<input type="search" id="wisp-q" placeholder="수호령 이름이나 설명 검색" value="' + esc(wispView.q) + '">' +
-        '<span class="sv-info">세트 ' + d.set + ' 수호령 ' + d.wisps.length + '종</span>' +
-      '</div>' +
-      '<div class="cost-filter sv-filters">' + [['all', '전체'], ['prismatic', '프리즘판 있는 것']].map(t =>
-        '<button type="button" data-wonly="' + t[0] + '" aria-pressed="' + (wispView.only === t[0]) + '">' + t[1] + '</button>').join('') + '</div>' +
-      '<div id="wisp-list"></div>' +
-      '<div class="hint">수호령은 Riot 게임 기록에 남지 않아서 수호령별 평균 등수는 알 수 없어요. 설명의 숫자는 게임 데이터 기준이에요.</div>' +
-      '</div>';
-    renderWispList();
-    $('wisp-q').addEventListener('input', e => { wispView.q = e.target.value; renderWispList(); });
-    box.querySelectorAll('[data-wonly]').forEach(b => b.addEventListener('click', () => {
-      wispView.only = b.dataset.wonly;
-      box.querySelectorAll('[data-wonly]').forEach(x => x.setAttribute('aria-pressed', x === b));
-      renderWispList();
-    }));
-  }
-  function renderWispList() {
-    const q = wispView.q.trim();
-    const text = w => [w.name, (w.base || {}).desc, (w.upgrade || {}).desc, (w.prismatic || {}).desc].join(' ').toLowerCase();
-    const list = wispView.data.wisps.filter(w => (wispView.only === 'all' || w.prismatic) && (!q || searchHit(text(w), q)));
-    // 강화판 설명이 일반판과 같으면 따로 적지 않음
-    const line = (label, cls, v, prev) => v && v.desc && v.desc !== (prev || {}).desc
-      ? '<p class="wisp-v ' + cls + '"><span>' + label + '</span>' + esc(v.desc).replace(/\n/g, '<br>') + '</p>' : '';
-    $('wisp-list').innerHTML = list.length ? '<div class="aug-grid">' + list.map(w =>
-      '<div class="aug wisp' + (w.prismatic ? ' has-p' : '') + '">' + img(w.icon, 'aug-ico', w.name) +
-        '<div><b>' + esc(w.name) + '</b>' +
-        (w.base ? '<p>' + esc(w.base.desc).replace(/\n/g, '<br>') + '</p>' : '') +
-        line('강화', 'up', w.upgrade, w.base) + line('프리즘', 'pr', w.prismatic, w.upgrade || w.base) +
-        '</div></div>').join('') + '</div>'
-      : '<div class="hint" style="text-align:center;padding:24px">조건에 맞는 수호령이 없어요.</div>';
+    // 한국 시간 날짜 (예: 11월 4일)
+    const day = ms => { const d = new Date(ms + 9 * 3600e3); return (d.getUTCMonth() + 1) + '월 ' + d.getUTCDate() + '일'; };
+    box.innerHTML = '<div class="pn-list">' + patchNotes.map((p, i) =>
+      '<div class="pn' + (i === 0 ? ' now' : '') + '"><div class="pn-main">' +
+        '<b>' + esc(p.patch) + '</b>' + (i === 0 ? '<span class="pn-now">지금 패치</span>' : '') +
+        '<div class="pn-date">' + day(p.from) + ' 시작</div>' +
+        (p.hotfixes.length ? '<div class="pn-hot">추가 패치 ' + p.hotfixes.map(x => '<span>' + esc(x.patch) + ' · ' + day(x.from) + '</span>').join('') + '</div>' : '') +
+        '</div><a class="btn ghost" href="' + esc(p.url) + '" target="_blank" rel="noopener">공식 패치 노트 보기 ↗</a></div>').join('') + '</div>';
   }
 
   /* ---------- 상징 추천 ---------- */
@@ -2446,8 +2419,8 @@
         showPlayer(region, idText);
       } else if (name === 'augs') {
         showAugments();
-      } else if (name === 'wisps') {
-        showWisps();
+      } else if (name === 'patches') {
+        showPatchNotes();
       } else if (name === 'emblems') {
         showEmblems();
       } else if (name === 'itemrec') {

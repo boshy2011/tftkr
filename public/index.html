@@ -8,7 +8,7 @@
   // 화면을 그리기 전에 주소로 어느 페이지인지 정해 둠 → 다른 메뉴로 들어올 때 전적검색 화면이 잠깐 보이지 않게
   // (아래 route()와 같은 규칙. 페이지를 실제로 바꾸는 건 route())
   (function () {
-    var p = ["home","player","decks","champs","emblems","artifacts","augs","wisps","itemrec"], n = location.pathname.slice(1).split('/')[0] || 'home';
+    var p = ["home","player","decks","emblems","artifacts","augs","patches","itemrec"], n = location.pathname.slice(1).split('/')[0] || 'home';
     if (n === 'radiant') n = 'itemrec'; // 찬란한 아이템 추천은 아이템 추천의 탭으로 합쳤음
     if (p.indexOf(n) < 0 || location.hash.length > 1) n = 'home';
     document.documentElement.setAttribute('data-page', n);
@@ -22,20 +22,18 @@
 html[data-page="home"] #page-home,
 html[data-page="player"] #page-player,
 html[data-page="decks"] #page-decks,
-html[data-page="champs"] #page-champs,
 html[data-page="emblems"] #page-emblems,
 html[data-page="artifacts"] #page-artifacts,
 html[data-page="augs"] #page-augs,
-html[data-page="wisps"] #page-wisps,
+html[data-page="patches"] #page-patches,
 html[data-page="itemrec"] #page-itemrec { display: block !important; }
 html[data-page]:not([data-page="home"]) #page-home,
 html[data-page]:not([data-page="player"]) #page-player,
 html[data-page]:not([data-page="decks"]) #page-decks,
-html[data-page]:not([data-page="champs"]) #page-champs,
 html[data-page]:not([data-page="emblems"]) #page-emblems,
 html[data-page]:not([data-page="artifacts"]) #page-artifacts,
 html[data-page]:not([data-page="augs"]) #page-augs,
-html[data-page]:not([data-page="wisps"]) #page-wisps,
+html[data-page]:not([data-page="patches"]) #page-patches,
 html[data-page]:not([data-page="itemrec"]) #page-itemrec { display: none !important; }
 /* 사이트 구조: 고정 상단 메뉴 → 페이지(홈 / 도구 4개 / 설정) → 푸터. 주소 끝 #이름 으로 페이지 이동. */
 :root {
@@ -474,12 +472,18 @@ td input { padding: 4px; text-align: center; min-width: 48px; }
 .t2 { --ag: #d6a536; }
 .t3 { --ag: #b07ae8; }
 .aug-tier-btn.t1, .aug-tier-btn.t2, .aug-tier-btn.t3 { --tc: var(--ag); }
-/* 수호령 도감: 초록 테두리(프리즘판 있으면 보라), 강화·프리즘 설명은 이름표를 붙여 한 칸에 */
-.aug.wisp { --ag: #3fae7a; }
-.aug.wisp.has-p { --ag: #b07ae8; }
-.wisp-v { margin-top: 6px !important; }
-.wisp-v span { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; color: #111; background: #3fae7a; vertical-align: 1px; }
-.wisp-v.pr span { background: #b07ae8; }
+/* 패치 노트: 본 패치마다 한 줄 (날짜, 추가 패치 날짜, 공식 패치 노트로 가는 버튼) */
+.pn-list { display: grid; gap: 10px; }
+.pn { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.pn.now { border-color: var(--accent); }
+.pn-main { flex: 1; min-width: 0; }
+.pn-main b { font-family: var(--mono); font-size: 18px; }
+.pn-now { margin-left: 8px; padding: 1px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; color: var(--accent-ink); background: var(--accent); vertical-align: 2px; }
+.pn-date { margin-top: 2px; font-size: 13px; color: var(--muted); }
+.pn-hot { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.pn-hot span { display: inline-block; margin: 2px 6px 0 0; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; }
+.pn a.btn { flex: none; text-decoration: none; }
+@media (max-width: 560px) { .pn { flex-direction: column; align-items: stretch; } .pn a.btn { text-align: center; } }
 .sv-filters { flex-wrap: wrap; gap: 6px; margin: -2px 0 14px; }
 .sv-filters button { padding: 7px 14px; font-size: 14px; }
 .cost-filter button { font: inherit; font-family: var(--mono); font-weight: 700; font-size: 13px; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--tc, var(--ink)); cursor: pointer; }
@@ -796,7 +800,6 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   .stat-table thead th button { font-size: 12px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); }
   .stat-table thead th button[aria-pressed="true"] { border-color: var(--accent); }
   .stat-table tbody tr { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; gap: 10px 4px; padding: 12px 2px 12px 28px; border-bottom: 1px solid var(--line); }
-  .stat-table.st-champs tbody tr { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .stat-table td { display: block; border: 0; padding: 0; }
   .stat-table td.c-rank { position: absolute; left: 0; top: 16px; width: 24px; font-size: 12px; color: var(--muted); }
   .stat-table td.c-name { grid-column: 1 / -1; grid-row: 1; }
@@ -897,9 +900,8 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
       <a href="/artifacts" data-page="artifacts">유물 추천</a>
       <a href="/itemrec" data-page="itemrec">아이템 추천</a>
       <a href="/decks" data-page="decks">덱 순위</a>
-      <a href="/champs" data-page="champs">챔피언 순위</a>
       <a href="/augs" data-page="augs">증강</a>
-      <a href="/wisps" data-page="wisps">수호령</a>
+      <a href="/patches" data-page="patches">패치 노트</a>
   </div>
 </header>
 
@@ -936,10 +938,6 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
       <div class="page-head"><h1>덱 순위</h1><p>상위 랭커 랭크 게임에서 덱별 평균 등수를 집계했어요. 덱은 가장 많이 쌓은 특성과 메인 캐리로 묶었어요.</p></div>
       <div class="stats-view" id="sv-decks"></div>
     </section>
-    <section id="page-champs" hidden>
-      <div class="page-head"><h1>챔피언 순위</h1><p>최종 보드에 그 챔피언이 있었던 게임의 평균 등수예요.</p></div>
-      <div class="stats-view" id="sv-champs"></div>
-    </section>
     <section id="page-emblems" hidden>
       <div class="page-head"><h1>상징 추천</h1><p>상징을 고르면, 랭커들이 그 상징을 실제로 넣어서 쓴 덱을 성적 순으로 보여 줘요.</p></div>
       <div class="stats-view" id="sv-emblems"></div>
@@ -959,9 +957,9 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
       <div class="page-head"><h1>증강</h1><p>이번 세트 증강을 실버 → 골드 → 프리즘 순서로 모았어요.</p></div>
       <div class="stats-view" id="sv-augs"></div>
     </section>
-    <section id="page-wisps" hidden>
-      <div class="page-head"><h1>수호령</h1><p>이번 세트(18) 수호령을 모았어요. 같은 수호령의 일반판·강화판·프리즘판 설명을 한 칸에 보여 줘요.</p></div>
-      <div class="stats-view" id="sv-wisps"></div>
+    <section id="page-patches" hidden>
+      <div class="page-head"><h1>패치 노트</h1><p>이번 세트 패치와 추가 패치 날짜를 모았어요. 누르면 TFT 공식 패치 노트로 이동해요.</p></div>
+      <div class="stats-view" id="sv-patches"></div>
     </section>
 
 
@@ -981,7 +979,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   window.TFT_API = window.TFT_API || '';
 </script>
 <!-- app.js를 고칠 때마다 v 숫자를 바꿔야 브라우저가 예전 파일을 쓰지 않음 -->
-<script src="/app.js?v=20261105-287"></script>
+<script src="/app.js?v=20261105-289"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -989,7 +987,7 @@ footer .container { display: flex; justify-content: space-between; gap: 8px 16px
   /* ---------- 페이지 이동 ---------- */
   // 주소 경로로 페이지를 정함 (/decks, /emblems, /player/kr/…). 메뉴를 누르면 그 주소로 새로 불러옴
   // 아이템 순위(/items)는 메뉴에서 뺐음: 예전 주소로 들어오면 홈으로
-  const pages = ['home', 'player', 'decks', 'champs', 'emblems', 'artifacts', 'augs', 'wisps', 'itemrec'];
+  const pages = ['home', 'player', 'decks', 'emblems', 'artifacts', 'augs', 'patches', 'itemrec'];
   function route() {
     // 예전 #decks 식 주소로 들어오면 새 주소로 보냄
     if (location.hash.length > 1) { location.replace('/' + location.hash.slice(1)); return; }
