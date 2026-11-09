@@ -1,13 +1,15 @@
 // Supabase(Postgres) 표. 서버가 처음 연결할 때 없으면 만듦
 // 시각(ms)은 32비트를 넘으므로 BIGINT
 // 표 구조를 바꾸면 이 번호를 올림 → 다음 수집 때 한 번만 아래 SQL을 실행
-export const SCHEMA_VERSION = '11';
+export const SCHEMA_VERSION = '12';
 
 export const PG_SCHEMA = `
 -- 챔피언·아이템·증강 순위 통계는 화면에서 쓰지 않아서 지움 (2026-11-05)
 DROP TABLE IF EXISTS t_units;
 DROP TABLE IF EXISTS t_items;
 DROP TABLE IF EXISTS t_augments;
+-- 플레이어마다 게임 등수(전체 성적 화면용)도 그 화면을 빼서 지움 (2026-11-09)
+DROP TABLE IF EXISTS player_places;
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 
 CREATE TABLE IF NOT EXISTS players (puuid TEXT PRIMARY KEY, checked BIGINT NOT NULL DEFAULT 0, tier TEXT);
@@ -106,13 +108,6 @@ CREATE TABLE IF NOT EXISTS player_ranks (puuid TEXT PRIMARY KEY, tier TEXT, div 
 -- LP 변화: 검색할 때마다 솔로 랭크 LP와 게임 수(순방+비순방)를 기록. 게임 수가 1 늘어난 두 기록의 차이 = 그 판 LP 변화. 14일 보관
 CREATE TABLE IF NOT EXISTS lp_snaps (puuid TEXT NOT NULL, at BIGINT NOT NULL, games INTEGER NOT NULL, tier TEXT NOT NULL, div TEXT, lp INTEGER NOT NULL, PRIMARY KEY (puuid, at));
 
--- (지금은 쓰지 않음) 플레이어마다 게임 등수. 전체 성적 화면을 잠깐 만들었다가 뺐음
-CREATE TABLE IF NOT EXISTS player_places (
-  puuid TEXT NOT NULL, match_id TEXT NOT NULL, queue INTEGER NOT NULL, set_no INTEGER NOT NULL,
-  placement INTEGER NOT NULL, played BIGINT NOT NULL,
-  PRIMARY KEY (puuid, match_id)
-);
-CREATE INDEX IF NOT EXISTS player_places_by_puuid ON player_places (puuid, queue, set_no);
 
 CREATE TABLE IF NOT EXISTS deck_examples (
   patch TEXT NOT NULL, deck TEXT NOT NULL,

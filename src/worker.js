@@ -1133,8 +1133,6 @@ async function cleanup(env, now) {
   // 로비 평균 티어용 랭크는 3일 지나면 지움 (12시간 지나면 어차피 다시 물음)
   stmts.push(env.DB.prepare('DELETE FROM player_ranks WHERE at < ?').bind(now - 3 * 86400e3));
   stmts.push(env.DB.prepare('DELETE FROM lp_snaps WHERE at < ?').bind(now - LP_KEEP));
-  // 플레이어 등수 기록(player_places)은 전체 성적 화면을 빼면서 더 쓰지 않음 → 남은 줄 정리
-  stmts.push(env.DB.prepare('DELETE FROM player_places WHERE played < ?').bind(now));
   if (set) {
     // 패치 이름이 "18.5c"처럼 세트 번호로 시작하므로, 세트 번호가 지금보다 작은 패치를 골라 지움
     const patches = (await env.DB.prepare('SELECT DISTINCT patch FROM t_patches UNION SELECT DISTINCT patch FROM deck_examples').all()).results
