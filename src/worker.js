@@ -1100,6 +1100,10 @@ const SEEN_KEEP_DAYS = 30;
 // 패치별로 쌓는 통계 표 (패치를 지울 때 함께 지움)
 const PATCH_TABLES = ['t_patches', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_unit_item_pairs', 't_unit_builds', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples'];
 const PATCH_KEEP_AFTER_NEXT = 1 * 86400e3;
+// 1판짜리 줄 정리: 하루에 한 번(정리가 6시간마다라 23시간으로), 시작한 지 하루 지난 패치만. [표, 티어를 뺀 묶는 칸]
+const PRUNE_EVERY = 23 * 3600e3, PRUNE_AFTER = 1 * 86400e3;
+const PRUNE_TABLES = [['t_deck_unit_items', 'deck, unit, item'], ['t_unit_builds', 'unit, build'], ['t_deck_emblem_set_units', 'deck, combo, item, unit'],
+  ['t_unit_item_pairs', 'unit, item, other'], ['t_deck_emblem_sets', 'deck, combo']];
 
 // 패치 시작 시각: 일정표(PATCHES)에 있으면 그 날짜, 없으면(18.6처럼 자동으로 붙은 번호) 처음 본 시각을 meta에 적어 두고 씀
 async function patchStart(env, patch, now) {
@@ -1147,6 +1151,18 @@ async function cleanup(env, now) {
   // 예) 18.5b가 나오고 하루 뒤 18.5 삭제, 18.6이 나오고 하루 뒤 18.5c 삭제. 화면은 지금 패치만 보여 줘서 용량만 아낌
   const old = await expiredPatches(env, now);
   if (old.length) for (const t of PATCH_TABLES) stmts.push(env.DB.prepare(`DELETE FROM ${t} WHERE patch IN (${inList(old)})`).bind(...old));
+  // 하루에 한 번: 시작한 지 하루 지난 패치에서, 모든 티어를 합쳐 딱 1판만 나온 줄을 지움 (DB가 커지고 느려져서, 2026-11-18).
+  // 화면은 적어도 3판은 돼야 보여 주므로 1판짜리는 거의 쓰이지 않음. 패치 첫날은 다 모이기 전이라 지우지 않음
+  if (now - (Number(await getMeta(env, 'prune_at')) || 0) >= PRUNE_EVERY) {
+    const live = (await env.DB.prepare('SELECT DISTINCT patch FROM t_patches').all()).results.map(r => r.patch).filter(p => !old.includes(p));
+    const ripe = [];
+    for (const p of live) if (now - await patchStart(env, p, now) >= PRUNE_AFTER) ripe.push(p);
+    if (ripe.length) for (const [t, cols] of PRUNE_TABLES) {
+      stmts.push(env.DB.prepare(`DELETE FROM ${t} WHERE patch IN (${inList(ripe)}) AND (patch, ${cols}) IN (
+        SELECT patch, ${cols} FROM ${t} WHERE patch IN (${inList(ripe)}) GROUP BY patch, ${cols} HAVING SUM(n) = 1)`).bind(...ripe, ...ripe));
+    }
+    stmts.push(setMeta(env, 'prune_at', now));
+  }
   stmts.push(setMeta(env, 'cleanup_at', now));
   await env.DB.batch(stmts);
   return true;

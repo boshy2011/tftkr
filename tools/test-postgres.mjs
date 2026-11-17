@@ -310,3 +310,27 @@ ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 �
   ok(a === '18.5b,18.5c' && b === '18.5c' && c === '18.5c,18.6' && d === '18.6',
     `지난 패치 정리: 12시간 뒤 ${a} / 하루 뒤 ${b} / 18.6 첫날 ${c} / 18.6 하루 뒤 ${d}`);
 }
+
+// 1판짜리 줄 정리: 하루 지난 패치에서 모든 티어 합이 1판인 줄만 지움 (티어 둘에 1판씩 = 2판은 남김), 첫날 패치는 그대로
+{
+  await pgl.query('DELETE FROM t_deck_unit_items'); await pgl.query('DELETE FROM t_patches');
+  await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('18.6', 'DIAMOND', 1, 0), ('18.6b', 'DIAMOND', 1, 0)");
+  const kst = d => Date.parse(d + 'T06:00:00+09:00');
+  await w.setMeta(env, 'patch_start:18.6', kst('2026-11-04')).run();
+  await w.setMeta(env, 'patch_start:18.6b', kst('2026-11-20')).run();
+  const add = (patch, tier, item, n) => pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) VALUES ($1, $2, 'D', 'U', $3, $4, 1)", [patch, tier, item, n]);
+  await add('18.6', 'DIAMOND', 'one', 1);
+  await add('18.6', 'DIAMOND', 'split', 1); await add('18.6', 'MASTER', 'split', 1);
+  await add('18.6', 'DIAMOND', 'two', 2);
+  await add('18.6b', 'DIAMOND', 'fresh', 1);
+  const items = async () => (await pgl.query('SELECT patch, item FROM t_deck_unit_items ORDER BY patch, item, tier')).rows.map(r => r.patch + ':' + r.item).join(',');
+  await w.setMeta(env, 'cleanup_at', 0).run(); await w.setMeta(env, 'prune_at', 0).run();
+  await w.cleanup(env, kst('2026-11-20') + 3600e3);
+  const a = await items();
+  await add('18.6', 'DIAMOND', 'one', 1);
+  await w.setMeta(env, 'cleanup_at', 0).run();
+  await w.cleanup(env, kst('2026-11-20') + 7 * 3600e3);
+  const b = await items();
+  ok(a === '18.6:split,18.6:split,18.6:two,18.6b:fresh' && b.includes('18.6:one'),
+    `1판짜리 줄 정리: ${a} / 하루 안 지나 다시 안 지움: ${b}`);
+}
