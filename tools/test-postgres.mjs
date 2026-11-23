@@ -334,3 +334,18 @@ ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 �
   ok(a === '18.6:split,18.6:split,18.6:two,18.6b:fresh' && b.includes('18.6:one'),
     `1판짜리 줄 정리: ${a} / 하루 안 지나 다시 안 지움: ${b}`);
 }
+
+// 빈자리 정리: 일주일에 한 번 VACUUM FULL로 지운 줄 자리를 되돌려받음, 일주일 안에는 다시 안 함
+{
+  await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) SELECT '18.6', 'DIAMOND', 'V', 'U', 'i' || g, 5, 5 FROM generate_series(1, 20000) g");
+  await pgl.query("DELETE FROM t_deck_unit_items WHERE deck = 'V'");
+  const size = async () => Number((await pgl.query("SELECT pg_total_relation_size('t_deck_unit_items') AS b")).rows[0].b);
+  const before = await size(), t1 = Date.now();
+  await w.setMeta(env, 'cleanup_at', 0).run(); await w.setMeta(env, 'vacuum_at', 0).run();
+  await w.cleanup(env, t1);
+  const after = await size(), at1 = Number(await w.getMeta(env, 'vacuum_at'));
+  await w.setMeta(env, 'cleanup_at', 0).run();
+  await w.cleanup(env, t1 + 6 * 3600e3);
+  const at2 = Number(await w.getMeta(env, 'vacuum_at'));
+  ok(after < before / 2 && at1 === t1 && at2 === t1, `빈자리 정리: ${before} → ${after}바이트, 일주일 안에 다시 안 함 (${at1 === t1}, ${at2 === t1})`);
+}

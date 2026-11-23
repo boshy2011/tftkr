@@ -1104,6 +1104,10 @@ const PATCH_KEEP_AFTER_NEXT = 1 * 86400e3;
 const PRUNE_EVERY = 23 * 3600e3, PRUNE_AFTER = 1 * 86400e3;
 const PRUNE_TABLES = [['t_deck_unit_items', 'deck, unit, item'], ['t_unit_builds', 'unit, build'], ['t_deck_emblem_set_units', 'deck, combo, item, unit'],
   ['t_unit_item_pairs', 'unit, item, other'], ['t_deck_emblem_sets', 'deck, combo']];
+// 빈자리 정리(VACUUM FULL): 일주일에 한 번. 줄을 지워도 DB 크기는 그대로라 5일 만에 100MB 넘게 불어났음
+// (2026-11-23 정리로 569MB → 213MB). 가장 큰 표가 20초쯤 걸리고, 그동안 수집은 잠깐 기다림
+const VACUUM_EVERY = 7 * 86400e3;
+const VACUUM_TABLES = [...PATCH_TABLES, 'seen', 'players'];
 
 // 패치 시작 시각: 일정표(PATCHES)에 있으면 그 날짜, 없으면(18.6처럼 자동으로 붙은 번호) 처음 본 시각을 meta에 적어 두고 씀
 async function patchStart(env, patch, now) {
@@ -1165,6 +1169,12 @@ async function cleanup(env, now) {
   }
   stmts.push(setMeta(env, 'cleanup_at', now));
   await env.DB.batch(stmts);
+  // 일주일에 한 번, 지운 줄이 남긴 빈자리를 되돌려받음. VACUUM은 묶음(트랜잭션) 안에서 못 돌려서 표마다 따로.
+  // 먼저 시각을 적어 두어, 도중에 실패해도 6시간마다 다시 돌지 않게 함
+  if (now - (Number(await getMeta(env, 'vacuum_at')) || 0) >= VACUUM_EVERY) {
+    await setMeta(env, 'vacuum_at', now).run();
+    for (const t of VACUUM_TABLES) await env.DB.prepare(`VACUUM FULL ${t}`).run().catch(e => console.log('vacuum', t, e.message));
+  }
   return true;
 }
 
