@@ -35,7 +35,9 @@ export default {
     // 첫 화면 순위는 수집이 10분마다 KV에 만들어 둔 것을 바로 돌려줌
     if (env.SNAP && SNAP_PATHS.includes(url.pathname + url.search)) {
       const snap = await env.SNAP.get(SNAP_KEY + url.pathname + url.search, { cacheTtl: 300 }); // 각 지역 서버에 5분간 보관
-      if (snap) { memPut(url.pathname + url.search, snap); return jsonText(snap, 120); }
+      // 새 세트가 시작됐는데 저장본이 아직 지난 세트 것이면 쓰지 않음 (다음 10분 저장까지 기다리지 않게)
+      const snapSet = snap && Number((/"patch":"(\d+)\./.exec(snap) || [])[1]);
+      if (snap && !(snapSet < liveSet())) { memPut(url.pathname + url.search, snap); return jsonText(snap, 120); }
     }
     let db;
     try {
@@ -175,6 +177,14 @@ const PATCHES = [
   ['18.4', '2026-10-07'], ['18.4b', '2026-10-08'],
   ['18.5', '2026-10-21'], ['18.5b', '2026-10-23'], ['18.5c', '2026-10-28'],
 ].map(([patch, start]) => ({ patch, start, from: Date.parse(start + 'T06:00:00+09:00') }));
+// 다음 세트 시작 시각 (라이엇 일정: 19.1 패치, 한국 시간 오전 6시). 이 시각이 지나면 새 세트 첫 게임이 모이기 전이라도
+// 지난 세트 통계는 화면에 보여 주지 않음 (지난 세트 기록은 새 세트 첫 게임이 들어올 때 지움). 일정이 바뀌면 여기만 고치면 됨
+const NEXT_SET = { set: 19, from: Date.parse('2026-12-02T06:00:00+09:00') };
+const liveSet = () => (Date.now() >= NEXT_SET.from ? NEXT_SET.set : 0);
+// 화면에 보여 줄 수 있는 패치만 (새 세트가 시작됐으면 지난 세트 패치는 뺌)
+const visiblePatches = list => list.filter(p => setOf(p.patch) >= liveSet());
+// 주소로 고른 패치 (지난 세트 패치를 골랐으면 무시하고 기본 패치로)
+const askedPatch = url => { const p = url.searchParams.get('patch'); return p && setOf(p) >= liveSet() ? p : null; };
 // 지난 패치마다 모을 게임 수: 기간 하루당 150판, 최대 1000판 (짧은 핫픽스 기간에서 멈추지 않게)
 const backfillTarget = i => Math.min(1000, Math.ceil((PATCHES[i + 1].from - PATCHES[i].from) / 86400e3) * 150);
 
@@ -314,9 +324,12 @@ function cmpPatch(a, b) {
 // 판 수가 너무 적어서 그 전 패치를 보여 줌. 새 패치는 하루가 지나면 자동으로 기본이 됨
 const FRESH_PATCH_MS = 86400e3;
 async function shownPatch(env, sorted) {
-  if (sorted.length < 2) return sorted[0] && sorted[0].patch;
+  sorted = visiblePatches(sorted);
+  if (sorted.length < 2) return sorted[0] ? sorted[0].patch : null;
   let extra = [];
   try { extra = JSON.parse(await getMeta(env, 'patch_extra') || '[]'); } catch (e) { /* 깨진 값이면 일정표만 */ }
+  // 새 세트 첫날에는 판 수가 적어도 지난 세트를 보여 주지 않음 (지난 세트 기록은 바로 지움)
+  if (setOf(sorted[0].patch) !== setOf(sorted[1].patch)) return sorted[0].patch;
   const start = patchList({ extra }).find(p => p.patch === sorted[0].patch);
   return start && Date.now() - start.from < FRESH_PATCH_MS ? sorted[1].patch : sorted[0].patch;
 }
@@ -570,13 +583,15 @@ async function stats(url, env) {
   const t = STAT_TABLES[url.searchParams.get('type')];
   if (!t) throw httpError(400, 'bad_type');
   const tiers = tiersFrom(url);
-  const patches = (await env.DB
+  const all = (await env.DB
     .prepare(`SELECT patch, SUM(matches) AS matches, MAX(updated) AS updated FROM t_patches WHERE tier IN (${inList(tiers)}) GROUP BY patch`)
     .bind(...tiers).all()).results
     .sort(cmpPatch).slice(0, 30).map(p => ({ ...p, display: patchDisplay(p.patch) }));
+  const patches = visiblePatches(all);
   const tier = tiers[tiers.length - 1];
-  const patch = url.searchParams.get('patch') || await shownPatch(env, patches);
-  if (!patch) return json({ patch: null, tier, patches: [], matches: 0, rows: [] });
+  const patch = askedPatch(url) || await shownPatch(env, patches);
+  // newSet: 새 세트가 시작됐는데 아직 그 세트 게임이 없을 때 화면에 "새 세트 게임을 모으는 중"으로 알림
+  if (!patch) return json({ patch: null, tier, patches: [], matches: 0, rows: [], newSet: liveSet() || null });
   const info = patches.find(p => p.patch === patch) || {};
   const rows = t.table === 't_decks'
     ? (await deckGroups(env, patch, tiers, info.matches || 0)).rows
@@ -761,7 +776,7 @@ async function fillDeckTraits(env, patch, rows) {
 // 상징마다: 그 상징을 실제로 든 덱(덱별 든 판 수·그때 등수 합)과, 그 덱들의 전체 성적
 async function emblems(url, env) {
   const tiers = tiersFrom(url);
-  const patch = url.searchParams.get('patch') || await defaultPatch(env, tiers);
+  const patch = askedPatch(url) || await defaultPatch(env, tiers);
   if (!patch) return json({ patch: null, emblems: [], decks: {} });
   // 덱 순위와 같은 묶음으로 셈 (목록에 없는 아주 적게 나온 덱은 뺌).
   // 아래 쿼리들은 원래 덱을 DB 안에서 묶은 덱으로 바꿔 합친 뒤, 화면에 쓰는 줄만 받음 (예전엔 수만 줄을 받아 서버에서 합쳤음)
@@ -845,7 +860,7 @@ async function emblems(url, env) {
 // 화면에서 "챔피언 → 어울리는 유물", "유물 → 어울리는 챔피언" 양쪽으로 뒤집어 봄
 async function artifacts(url, env) {
   const tiers = tiersFrom(url);
-  const patch = url.searchParams.get('patch') || await defaultPatch(env, tiers);
+  const patch = askedPatch(url) || await defaultPatch(env, tiers);
   if (!patch) return json({ patch: null, units: {} });
   // kind=radiant 이면 찬란한 아이템(찬란한 물약은 뺌), kind=normal 이면 일반 완성 아이템(재료·상징·유물·찬템·물약·전략가 아이템 빼고), 아니면 유물
   const kind = url.searchParams.get('kind');
@@ -883,7 +898,7 @@ async function itemPairs(url, env) {
   const tiers = tiersFrom(url);
   const unit = url.searchParams.get('unit'), item = url.searchParams.get('item');
   if (!unit && !item) throw httpError(400, 'bad_query');
-  const patch = url.searchParams.get('patch') || await defaultPatch(env, tiers);
+  const patch = askedPatch(url) || await defaultPatch(env, tiers);
   if (!patch) return json({ patch: null, pairs: [] });
   const ids = unit ? unitAndForms(unit) : [item];
   const pairs = (await env.DB
@@ -899,7 +914,7 @@ async function itemBuilds(url, env) {
   const tiers = tiersFrom(url);
   const unit = url.searchParams.get('unit'), item = url.searchParams.get('item');
   if (!unit && !item) throw httpError(400, 'bad_query');
-  const patch = url.searchParams.get('patch') || await defaultPatch(env, tiers);
+  const patch = askedPatch(url) || await defaultPatch(env, tiers);
   if (!patch) return json({ patch: null, builds: [] });
   // build 는 'a|b|c' (이름 순) → 아이템 하나로 찾을 때는 앞뒤에 | 를 붙여 통째로 맞춤
   const ids = unit ? unitAndForms(unit) : [];
@@ -1336,6 +1351,8 @@ function addMatch(agg, m, patchState) {
     patchState.set = i.tft_set_number;
     patchState.changed = true;
   }
+  // 세트가 바뀐 뒤에 늦게 받은 지난 세트 게임은 버림 (안 그러면 새 세트 패치로 잘못 들어감)
+  if (i.tft_set_number < patchState.set) return;
   const patch = patchForTime(i.game_datetime, patchState);
   if (!patch) return;
   if (!agg.has(patch)) agg.set(patch, { matches: 0, decks: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), itemPairs: new Map(), unitBuilds: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), deckTraits: new Map(), examples: [] });
@@ -1584,7 +1601,12 @@ async function save(env, agg, done, now, patchState, tier) {
   }
   stmts.push(...bulkInsert(db, 'INSERT INTO seen (id, created)', 2, done.map(id => [id, now]), 'ON CONFLICT(id) DO NOTHING'));
   if (agg.fields) stmts.push(setMeta(env, 'match_fields', agg.fields));
-  if (patchState.changed) stmts.push(setMeta(env, 'tft_patch', patchState.label), setMeta(env, 'tft_set', patchState.set));
+  if (patchState.changed) {
+    stmts.push(setMeta(env, 'tft_patch', patchState.label), setMeta(env, 'tft_set', patchState.set));
+    // 새 세트가 시작되면 지난 세트 통계와 덱 보드 예시를 바로 지움 (6시간마다 하는 정리를 기다리지 않음).
+    // 이번 회차에 함께 들어간 지난 세트 게임도 같이 지워지게 맨 뒤에 둠
+    for (const t of PATCH_TABLES) stmts.push(db.prepare(`DELETE FROM ${t} WHERE patch NOT LIKE ?`).bind(patchState.set + '.%'));
+  }
   await db.batch(stmts);
 }
 

@@ -15,7 +15,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
   `import { UNIT_FORMS, FORM_UNIT_TRAITS, FORM_EMBLEMS } from ${JSON.stringify(new URL('src/unit-forms.js', root).href)};\n` +
-  src + '\nexport { save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, pickPlayer };\n';
+  src + '\nexport { NEXT_SET, save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, pickPlayer };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
@@ -42,6 +42,8 @@ const db = {
   close: async () => {},
 };
 const env = { DB: db, STATS_REGION: 'kr' };
+// 시험은 18세트 기록으로 하므로, 날짜가 지나도 "19세트 시작"으로 숨겨지지 않게 다음 세트 시작을 아주 먼 뒤로 둠
+w.NEXT_SET.from = Infinity;
 
 await db.exec(w.PG_SCHEMA);
 await db.exec(w.PG_SCHEMA); // 두 번 실행해도 괜찮은지
@@ -348,4 +350,40 @@ ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 �
   await w.cleanup(env, t1 + 6 * 3600e3);
   const at2 = Number(await w.getMeta(env, 'vacuum_at'));
   ok(after < before / 2 && at1 === t1 && at2 === t1, `빈자리 정리: ${before} → ${after}바이트, 일주일 안에 다시 안 함 (${at1 === t1}, ${at2 === t1})`);
+}
+
+// 새 세트(19)가 시작되면: 지난 세트 기록을 바로 지우고, 늦게 받은 18세트 게임은 버리고, 19세트를 보여 줌
+{
+  for (const t of ['t_patches', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 'deck_examples']) await pgl.query(`DELETE FROM ${t}`);
+  await w.setMeta(env, 'patch_extra', '[]').run();
+  const st = { label: '18.7', set: 18 };
+  let agg = new Map();
+  w.addMatch(agg, match(101), st);
+  await w.save(env, agg, ['KR_101'], Date.now(), st, 'DIAMOND');
+  const before = (await pgl.query('SELECT DISTINCT patch FROM t_patches')).rows.map(r => r.patch).join(',');
+  agg = new Map();
+  const m19 = match(102); m19.info.tft_set_number = 19; m19.info.game_datetime = Date.now();
+  w.addMatch(agg, match(103), st); // 바뀌기 전에 같은 회차로 받은 18세트 게임
+  w.addMatch(agg, m19, st);
+  w.addMatch(agg, match(104), st); // 바뀐 뒤 늦게 받은 18세트 게임 → 버림
+  await w.save(env, agg, ['KR_102', 'KR_103', 'KR_104'], Date.now(), st, 'DIAMOND');
+  const after = (await pgl.query('SELECT patch, SUM(matches) AS m FROM t_patches GROUP BY patch')).rows.map(r => r.patch + ':' + r.m).join(',');
+  const decks = (await pgl.query('SELECT DISTINCT patch FROM t_decks')).rows.map(r => r.patch).join(',');
+  const s19 = await read(await w.stats(new URL('https://x/api/stats?type=decks&tiers=DIAMOND&set=19'), env));
+  ok(before.startsWith('18.') && after === '19.1:1' && decks === '19.1' && s19.patch === '19.1' && await w.getMeta(env, 'tft_set') === '19',
+    `새 세트 시작: 전 ${before} → 후 ${after}, 덱 ${decks}, 화면 패치 ${s19.patch}`);
+}
+
+// 19세트 시작 시각이 지나면, 19세트 게임이 아직 없어도 18세트 통계는 안 보여 줌 (주소로 18세트 패치를 골라도)
+{
+  await pgl.query("DELETE FROM t_patches"); await pgl.query("DELETE FROM t_decks");
+  await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('18.7', 'DIAMOND', 50, 0)");
+  const ask = async q => read(await w.stats(new URL('https://x/api/stats?type=decks&tiers=DIAMOND' + q), env));
+  const before = await ask('&k=a');
+  w.NEXT_SET.from = Date.now() - 1000;
+  const after = await ask('&k=b'), picked = await ask('&patch=18.7');
+  const em = await read(await w.emblems(new URL('https://x/api/emblems?tiers=DIAMOND&k=c'), env));
+  w.NEXT_SET.from = Infinity;
+  ok(before.patch === '18.7' && after.patch === null && after.newSet === 19 && picked.patch === null && em.patch === null,
+    `19세트 시작 뒤 18세트 숨김: 전 ${before.patch} → 후 ${after.patch} (newSet ${after.newSet}), 주소로 고름 ${picked.patch}, 상징 ${em.patch}`);
 }
