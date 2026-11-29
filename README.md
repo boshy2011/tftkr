@@ -29,3 +29,7 @@ node tools/test-postgres.mjs    # DB 코드 시험
 Riot API 키(`RIOT_API_KEY`)와 Supabase 연결 주소(`DATABASE_URL`)는 저장소에 넣지 않고 Cloudflare 비밀값으로 넣어요.
 
 TFT isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties.
+
+## 라이선스
+
+MIT (LICENSE 파일). Riot Games 데이터는 Riot Games의 것이에요.
