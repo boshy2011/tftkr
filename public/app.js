@@ -167,7 +167,7 @@
 
   /* ---------- Riot 공개 데이터: 이름·아이콘 ---------- */
   let ddPromise = null;
-  let dd = { v: '', champs: null, items: null, traits: null, augs: null };
+  let dd = { v: '', champs: null, items: null, traits: null };
   const norm = s => String(s || '').toLowerCase()
     .replace(/\.tft_set\d+.*$/, '').replace(/\.png$/, '').replace(/_splash.*$/, '').replace(/_square.*$/, '')
     .replace(/^(tft\d+|tftevent\w*?|da)_(\d+_)?/, '').replace(/([a-z])\d+(_|$)/, '$1$2');
@@ -211,11 +211,10 @@
       try {
         dd.v = (await fetch(DD + '/api/versions.json').then(r => r.json()))[0];
         const get = f => fetch(DD + '/cdn/' + dd.v + '/data/ko_KR/' + f).then(r => r.json()).then(j => j.data).catch(() => ({}));
-        const [c, i, t, a] = await Promise.all([get('tft-champion.json'), get('tft-item.json'), get('tft-trait.json'), get('tft-augments.json')]);
+        const [c, i, t] = await Promise.all([get('tft-champion.json'), get('tft-item.json'), get('tft-trait.json')]);
         dd.champs = buildIndex(c, 'tft-champion');
         dd.items = buildIndex(i, 'tft-item');
         dd.traits = buildIndex(t, 'tft-trait');
-        dd.augs = buildIndex(a, 'tft-augment');
       } catch (e) { /* 이름 데이터가 없으면 영어 ID로 표시 */ }
     })();
     return ddPromise;
@@ -239,7 +238,6 @@
   const costOf = (id, rarity) => (champInfo[champKey(id)] || {}).cost || RARITY_COST[rarity] || champ(id).cost || 1;
   const item = id => lookup(dd.items, id);
   const trait = id => lookup(dd.traits, id);
-  const augment = id => lookup(dd.augs, id);
   // 그림이 안 열리면 대신할 그림이 있으면 그걸로, 없으면 숨김
   const onErr = src => FALLBACK[src]
     ? ' data-fb="' + esc(FALLBACK[src]) + '" onerror="if(this.dataset.fb){this.src=this.dataset.fb;this.dataset.fb=\'\'}else{this.style.visibility=\'hidden\'}"'
@@ -798,12 +796,6 @@
       '<span class="u-pic">' + img(info.img, 'u', info.name, '--cc:' + COST_VAR(cost)) + soloBadge(solos, traits) + '</span>' +
       '<div class="items">' + u.items.map(it => { const x = item(it); return img(x.img, '', x.name); }).join('') + '</div></div>';
   }
-  function miniUnits(units) {
-    return '<div class="mini">' + units.map(u => {
-      const info = champ(u.id), cost = costOf(u.id, u.rarity);
-      return img(info.img, '', info.name + (u.star ? ' ' + u.star + '성' : ''), '--cc:' + COST_VAR(cost));
-    }).join('') + '</div>';
-  }
   // 덱 순위 목록의 챔피언 그림: 마우스를 올리면 설명 카드, 럭스는 형태(요정 등)를 글자로 표시.
   // 리롤덱이면 3성으로 완성하는 챔피언 위에 ★★★ (stars3: 서버가 준 3성 챔피언과 3성 비율)
   // 덱 그림에 실제로 보이는 챔피언 (덱 레벨만큼). 3성 챔피언과 상징 든 챔피언(must)은 밀리지 않게 먼저 자리를 잡음
@@ -954,7 +946,6 @@
         (m.players.length > 1 ? '<span class="m-lobby" data-avg="' + esc(m.id) + '" title="같이 한 사람들의 지금 솔로 랭크 평균"></span>' : '') + '</div>' +
       (() => { const b = unitsWithSolos(units, traits); return '<div>' + traitChips(b.chips, 30, null, '', true) + '<div class="m-units">' + b.html + '</div></div>'; })() +
       '<div class="m-side">' +
-      ((me.augments || []).length ? '<div class="m-augs">' + me.augments.map(id => { const x = augment(id); return img(x.img, '', x.name); }).join('') + '</div>' : '') +
       '<span>레벨 ' + me.level + '</span>' +
       '<button class="btn ghost" type="button" data-lobby="' + i + '" style="padding:5px 10px;font-size:13px">로비 보기</button></div>' +
       '<div class="lobby" id="lobby-' + i + '" hidden>' + lobby + '</div>' +
@@ -1190,6 +1181,10 @@
 
   function renderStats(k) {
     const v = view[k], d = v.data, box = $('sv-' + k);
+    if (!d.patch && d.newSet) {
+      box.innerHTML = '<div class="state"><b>' + d.newSet + '세트 게임을 모으는 중이에요</b><span>새 세트가 시작됐어요. 첫 게임들이 끝나 모이면 바로 보여 드릴게요.</span></div>';
+      return;
+    }
     if (!d.patch || !d.rows.length) {
       box.innerHTML = '<div class="state"><b>' + tierLabel() + ' 게임을 아직 모으는 중이에요</b><span>서버가 1분마다 아이언~챌린저 랭크 게임을 모아요. 조금 뒤에 다시 보거나 다른 티어를 골라 보세요.</span>' +
         tierSelect(k) + '</div>';
@@ -1201,7 +1196,7 @@
         tierSelect(k) +
         '<input type="search" id="svq-' + k + '" placeholder="' + (k === 'decks' ? '챔피언 이름으로 덱 찾기' : VIEWS[k].noun + ' 이름 검색') + '" value="' + esc(v.q) + '">' +
         // 패치는 고르지 않고 지금 패치만 검색 칸 옆에 글자로 보여 줌
-        '<span class="sv-patch">패치 ' + esc(((d.patches || []).find(p => p.patch === d.patch) || {}).display || d.patch) + '</span>' +
+        '<span class="sv-patch">패치 ' + esc(d.patch) + '</span>' +
         (d.updated ? '<span class="sv-info">' + ago(d.updated) + ' 업데이트</span>' : '') +
       '</div>' +
       '<div class="scroll" id="svtbl-' + k + '"></div>' +
@@ -1718,82 +1713,6 @@
   document.addEventListener('focusin', e => { if (isPhone() || e.target.closest('.solo')) return; const el = e.target.closest && e.target.closest('[data-unit]'); if (el) showTip(el); });
   document.addEventListener('focusout', () => { if (!isPhone()) hideTip(); });
   window.addEventListener('scroll', () => { if (!isPhone()) hideTip(); }, { passive: true });
-
-  /* ---------- 증강 도감 ---------- */
-  // Riot 게임 기록에는 증강이 없어서 순위 대신 현재 세트 증강 목록을 실버 → 골드 → 프리즘 순서로 보여 줌.
-  // 목록은 tools/build-augments.mjs 로 만든 augments.json
-  const AUG_TIERS = [[1, '실버'], [2, '골드'], [3, '프리즘']];
-  const augView = { data: null, tier: 0, q: '' };
-
-  async function showAugments() {
-    const box = $('sv-augs');
-    if (!augView.data) {
-      box.innerHTML = '<div class="state"><span>증강 목록을 불러오는 중…</span></div>';
-      try {
-        augView.data = await fetch((API || '') + '/augments.json').then(r => r.json());
-      } catch (e) {
-        box.innerHTML = errorBox('offline');
-        return;
-      }
-    }
-    box.innerHTML = '<div class="panel">' +
-      '<div class="sv-bar">' +
-        '<input type="search" id="aug-q" placeholder="증강 이름이나 설명 검색" value="' + esc(augView.q) + '">' +
-        '<span class="sv-info">세트 ' + augView.data.set + ' 증강 ' + augView.data.augments.length + '개</span>' +
-      '</div>' +
-      '<div class="cost-filter sv-filters">' + [[0, '전체']].concat(AUG_TIERS).map(t =>
-        '<button type="button" data-augtier="' + t[0] + '" aria-pressed="' + (augView.tier === t[0]) + '" class="aug-tier-btn t' + t[0] + '">' + t[1] + '</button>').join('') + '</div>' +
-      '<div id="aug-list"></div>' +
-      '<div class="hint">Riot 게임 기록에는 고른 증강이 들어 있지 않아서 증강별 평균 등수는 알 수 없어요. 증강 설명의 숫자는 게임 데이터 기준이에요.</div>' +
-      '</div>';
-    renderAugList();
-    $('aug-q').addEventListener('input', e => { augView.q = e.target.value; renderAugList(); });
-    box.querySelectorAll('[data-augtier]').forEach(b => b.addEventListener('click', () => {
-      augView.tier = Number(b.dataset.augtier);
-      box.querySelectorAll('[data-augtier]').forEach(x => x.setAttribute('aria-pressed', x === b));
-      renderAugList();
-    }));
-  }
-
-  function renderAugList() {
-    const q = augView.q.trim();
-    const list = augView.data.augments.filter(a =>
-      (!augView.tier || a.tier === augView.tier) && (!q || searchHit(a.name + ' ' + a.desc, q)));
-    let h = '';
-    AUG_TIERS.forEach(([t, label]) => {
-      const items = list.filter(a => a.tier === t);
-      if (!items.length) return;
-      h += '<h2 class="aug-head t' + t + '">' + label + ' 증강 <small>' + items.length + '개</small></h2><div class="aug-grid">' +
-        items.map(a => '<div class="aug t' + t + '">' + img(a.icon, 'aug-ico', a.name) +
-          '<div><b>' + esc(a.name) + '</b><p>' + esc(a.desc).replace(/\n/g, '<br>') + '</p></div></div>').join('') +
-        '</div>';
-    });
-    $('aug-list').innerHTML = h || '<div class="hint" style="text-align:center;padding:24px">조건에 맞는 증강이 없어요.</div>';
-  }
-
-  /* ---------- 패치 노트 ---------- */
-  // 본 패치마다 시작일과 추가 패치(핫픽스) 날짜만 보여 주고, 내용은 TFT 공식 패치 노트로 연결 (/api/patch-notes)
-  let patchNotes = null;
-  async function showPatchNotes() {
-    const box = $('sv-patches');
-    if (!patchNotes) {
-      box.innerHTML = '<div class="state"><span>패치 목록을 불러오는 중…</span></div>';
-      try {
-        patchNotes = (await api('/api/patch-notes')).notes;
-      } catch (e) {
-        box.innerHTML = errorBox(e.code);
-        return;
-      }
-    }
-    // 한국 시간 날짜 (예: 11월 4일)
-    const day = ms => { const d = new Date(ms + 9 * 3600e3); return (d.getUTCMonth() + 1) + '월 ' + d.getUTCDate() + '일'; };
-    box.innerHTML = '<div class="pn-list">' + patchNotes.map((p, i) =>
-      '<div class="pn' + (i === 0 ? ' now' : '') + '"><div class="pn-main">' +
-        '<b>' + esc(p.patch) + '</b>' + (i === 0 ? '<span class="pn-now">지금 패치</span>' : '') +
-        '<div class="pn-date">' + day(p.from) + ' 시작</div>' +
-        (p.hotfixes.length ? '<div class="pn-hot">추가 패치 ' + p.hotfixes.map(x => '<span>' + esc(x.patch) + ' · ' + day(x.from) + '</span>').join('') + '</div>' : '') +
-        '</div><a class="btn ghost" href="' + esc(p.url) + '" target="_blank" rel="noopener">공식 패치 노트 보기 ↗</a></div>').join('') + '</div>';
-  }
 
   /* ---------- 상징 추천 ---------- */
   // 상징을 고르면 그 상징을 실제로 든 덱을 "상징을 넣은 판수"가 많은 순으로 보여 줌.
@@ -2382,10 +2301,6 @@
         let idText = '';
         try { idText = decodeURIComponent(parts.slice(2).join('/')); } catch (e) {}
         showPlayer(region, idText);
-      } else if (name === 'augs') {
-        showAugments();
-      } else if (name === 'patches') {
-        showPatchNotes();
       } else if (name === 'emblems') {
         showEmblems();
       } else if (name === 'itemrec') {
