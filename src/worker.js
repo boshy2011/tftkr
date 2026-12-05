@@ -61,6 +61,7 @@ export default {
       else if (url.pathname === '/api/emblems') res = await handle(() => emblems(url, db.env));
       else if (url.pathname === '/api/artifacts') res = await handle(() => artifacts(url, db.env));
       else if (url.pathname === '/api/item-pairs') res = await handle(() => itemPairs(url, db.env));
+      else if (url.pathname === '/api/unit-costs') res = await handle(() => unitCosts(db.env));
       else if (url.pathname === '/api/item-builds') res = await handle(() => itemBuilds(url, db.env));
       else if (url.pathname === '/api/lobby-ranks') return await handle(() => lobbyRanks(request, db.env));
       else if (url.pathname === '/api/status' && url.searchParams.get('explain') === '1') return await handle(() => explainProbe(db.env));
@@ -889,6 +890,15 @@ async function itemPairs(url, env) {
 
 // 3신기(일반 완성 아이템 3개 조합): ?unit=챔피언 (그 챔피언의 3신기) 또는 ?item=아이템 (그 아이템이 들어간 모든 챔피언의 3신기)
 // 줄마다 { unit, build: [아이템 3개], n, place_sum }. 3판 미만 조합은 보내지 않음
+// 챔피언 코스트: 지금 패치 게임 기록의 rarity로 셈 ({ 챔피언 id: 코스트 }).
+// 새 세트가 나오고 챔피언 자료(Community Dragon)가 아직 없을 때도 코스트는 맞게 보이도록
+async function unitCosts(env) {
+  const patch = await defaultPatch(env, TIERS);
+  if (!patch) return json({ patch: null, costs: {} });
+  const rows = (await env.DB.prepare('SELECT unit, MAX(rarity) AS rarity FROM t_deck_units WHERE patch = ? GROUP BY unit').bind(patch).all()).results;
+  return json({ patch, costs: Object.fromEntries(rows.map(r => [r.unit, RARITY_COST[r.rarity] || 1])) });
+}
+
 async function itemBuilds(url, env) {
   const tiers = tiersFrom(url);
   const unit = url.searchParams.get('unit'), item = url.searchParams.get('item');

@@ -220,22 +220,30 @@
     return ddPromise;
   }
   // 챔피언 스킬·능력치 (tools/build-champions.mjs 로 만든 champions.json). 열쇠는 "TFT18_Amumu" → "amumu"
-  let champInfo = {}, champInfoPromise = null;
+  // champSet: champions.json이 어느 세트 것인지. 다른 세트 챔피언(예: 19세트 아리)에는 쓰지 않음 (같은 이름이라도 코스트·스킬이 다름)
+  // unitCost: 지금 패치 게임 기록으로 센 챔피언 코스트 (/api/unit-costs)
+  let champInfo = {}, champSet = 0, unitCost = {}, champInfoPromise = null;
   function loadChampInfo() {
     if (!champInfoPromise) {
-      champInfoPromise = fetch((API || '') + '/champions.json').then(r => r.json())
+      const costs = api('/api/unit-costs').then(j => { unitCost = j.costs || {}; }).catch(() => {});
+      const info = fetch((API || '') + '/champions.json').then(r => r.json())
         .then(j => {
           champInfo = j.champions || {};
+          champSet = Number(j.set) || 0;
           // 형태 이름은 붙여서 "럭스(지옥불)"
           Object.values(champInfo).forEach(c => { if (c.name) c.name = c.name.replace(' (', '('); });
         }).catch(() => {});
+      champInfoPromise = Promise.all([costs, info]);
     }
     return champInfoPromise;
   }
-  const champKey = id => String(id).replace(/^(DA|TFT\d*)_/, '').replace(/\d+/g, '').replace(/_(AD|AP|Base)$/, '').replace(/_/g, '').toLowerCase();
+  const idSet = id => Number((/(\d+)/.exec(String(id)) || [])[1]) || 0;
+  // 다른 세트 챔피언이면 champions.json에 없는 열쇠(앞에 ~)를 돌려줘서 지난 세트 스킬·코스트가 붙지 않게 함
+  const champKey = id => (champSet && idSet(id) && idSet(id) !== champSet ? '~' : '') +
+    String(id).replace(/^(DA|TFT\d*)_/, '').replace(/\d+/g, '').replace(/_(AD|AP|Base)$/, '').replace(/_/g, '').toLowerCase();
   const champ = id => lookup(dd.champs, id);
-  // 코스트: 챔피언 데이터 → 게임 기록의 rarity → Data Dragon 순서
-  const costOf = (id, rarity) => (champInfo[champKey(id)] || {}).cost || RARITY_COST[rarity] || champ(id).cost || 1;
+  // 코스트: 게임 기록으로 센 코스트 → 챔피언 자료(같은 세트일 때만) → 이 판의 rarity → Data Dragon 순서
+  const costOf = (id, rarity) => unitCost[id] || (champInfo[champKey(id)] || {}).cost || RARITY_COST[rarity] || champ(id).cost || 1;
   const item = id => lookup(dd.items, id);
   const trait = id => lookup(dd.traits, id);
   // 그림이 안 열리면 대신할 그림이 있으면 그걸로, 없으면 숨김
