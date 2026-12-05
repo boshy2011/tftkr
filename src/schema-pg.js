@@ -1,7 +1,7 @@
 // Supabase(Postgres) 표. 서버가 처음 연결할 때 없으면 만듦
 // 시각(ms)은 32비트를 넘으므로 BIGINT
 // 표 구조를 바꾸면 이 번호를 올림 → 다음 수집 때 한 번만 아래 SQL을 실행
-export const SCHEMA_VERSION = '13';
+export const SCHEMA_VERSION = '14';
 
 export const PG_SCHEMA = `
 -- 챔피언·아이템·증강 순위 통계는 화면에서 쓰지 않아서 지움 (2026-11-05)
@@ -98,11 +98,18 @@ CREATE TABLE IF NOT EXISTS t_deck_traits (
   style INTEGER NOT NULL DEFAULT 0, games INTEGER NOT NULL,
   PRIMARY KEY (patch, tier, deck, trait, n)
 );
--- 챔피언마다 나온 판 수(trait '' 줄)와, 그 판에 있던 시너지(1명이라도, 안 켜졌어도)별 판 수.
--- 챔피언 자료(Community Dragon)가 아직 없는 새 세트에서 "그 챔피언이 나온 모든 판에 있던 시너지" = 그 챔피언의 특성으로 씀
-CREATE TABLE IF NOT EXISTS t_unit_traits (
-  patch TEXT NOT NULL, unit TEXT NOT NULL, trait TEXT NOT NULL, n INTEGER NOT NULL,
+-- 챔피언 특성 알아내기 (챔피언 자료(Community Dragon)가 아직 없는 새 세트에서 씀. unitTraitsFrom 참고)
+-- t_unit_trait_sums: 챔피언마다 나온 판 수(trait '' 줄), 그 판에 있던 시너지(1명이라도, 안 켜졌어도)별 판 수(n)와
+--   그 시너지 인원 합(y, 그 보드의 상징 수는 뺌). t_unit_pairs: 두 챔피언이 한 보드에 같이 나온 판 수 (a < b)
+-- 처음 만든 t_unit_traits(판 수만 셈)는 인원 합이 없어서 지움 (2026-12-07)
+DROP TABLE IF EXISTS t_unit_traits;
+CREATE TABLE IF NOT EXISTS t_unit_trait_sums (
+  patch TEXT NOT NULL, unit TEXT NOT NULL, trait TEXT NOT NULL, n INTEGER NOT NULL, y INTEGER NOT NULL,
   PRIMARY KEY (patch, unit, trait)
+);
+CREATE TABLE IF NOT EXISTS t_unit_pairs (
+  patch TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, n INTEGER NOT NULL,
+  PRIMARY KEY (patch, a, b)
 );
 
 -- 전적검색에서 받은 게임 기록 (정리한 JSON). 같은 게임을 Riot에 다시 요청하지 않게 14일 보관

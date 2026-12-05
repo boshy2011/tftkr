@@ -97,17 +97,14 @@ ok(st.ok && st.players === 0, `상태 확인: ${JSON.stringify({ players: st.pla
 const seen = (await pgl.query('SELECT COUNT(*) AS n FROM seen')).rows[0].n;
 ok(Number(seen) === 2, `처리한 게임 기록: ${seen}개`);
 
-// 챔피언 특성 알아내기: 챔피언마다 나온 판 수('' 줄)와 그 판에 있던 시너지별 판 수가 쌓이고,
-// 30판 넘게 나온 챔피언에서 나온 모든 판에 있던 시너지만 그 챔피언의 특성으로 돌려줌
+// 챔피언 특성 알아내기: 챔피언마다 나온 판 수('' 줄), 시너지별 판 수와 인원 합, 같이 나온 판 수가 쌓임 (30판 이하라 특성은 아직 안 돌려줌)
 {
-  const ut = (await pgl.query("SELECT unit, trait, n FROM t_unit_traits WHERE unit = 'TFT18_Sett' ORDER BY trait")).rows;
-  ok(ut.length === 2 && ut[0].trait === '' && Number(ut[0].n) === 16 && ut[1].trait === 'TFT18_Brawler' && Number(ut[1].n) === 16, `챔피언 특성 판 수: ${JSON.stringify(ut)}`);
+  const ut = (await pgl.query("SELECT trait, n, y FROM t_unit_trait_sums WHERE unit = 'TFT18_Sett' ORDER BY trait")).rows;
+  const pr = (await pgl.query("SELECT a, b, n FROM t_unit_pairs")).rows;
   const few = await read(await w.unitCosts(env));
-  await pgl.query("UPDATE t_unit_traits SET n = 40 WHERE unit = 'TFT18_Sett'");
-  await pgl.query("INSERT INTO t_unit_traits (patch, unit, trait, n) VALUES ('18.5c', 'TFT18_Sett', 'TFT18_Sorcerer', 39)");
-  const many = await read(await w.unitCosts(env));
-  ok(!few.traits.TFT18_Sett && JSON.stringify(many.traits.TFT18_Sett) === '["TFT18_Brawler"]' && many.costs.TFT18_Sett === 2,
-    `챔피언 특성: 16판 ${JSON.stringify(few.traits.TFT18_Sett)}, 40판 ${JSON.stringify(many.traits.TFT18_Sett)} (39판만 있던 시너지는 뺌), 코스트 ${many.costs.TFT18_Sett}`);
+  ok(ut.length === 2 && Number(ut[0].n) === 16 && ut[1].trait === 'TFT18_Brawler' && Number(ut[1].n) === 16 && Number(ut[1].y) === 64 &&
+    pr.length === 1 && pr[0].a === 'TFT18_Ahri' && Number(pr[0].n) === 16 && !few.traits.TFT18_Sett && few.costs.TFT18_Sett === 2,
+    `챔피언 특성 기록: ${JSON.stringify(ut)} 같이 ${JSON.stringify(pr)}, 16판이라 특성 ${JSON.stringify(few.traits.TFT18_Sett)}, 코스트 ${few.costs.TFT18_Sett}`);
 }
 
 // 상징 추천: 덱에서 상징을 든 기록이 있으면 그 덱과 덱 성적을 같이 돌려줌
@@ -399,4 +396,33 @@ ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 �
   w.NEXT_SET.from = Infinity;
   ok(before.patch === '18.7' && after.patch === null && after.newSet === 19 && picked.patch === null && em.patch === null,
     `19세트 시작 뒤 18세트 숨김: 전 ${before.patch} → 후 ${after.patch} (newSet ${after.newSet}), 주소로 고름 ${picked.patch}, 상징 ${em.patch}`);
+}
+
+// 챔피언 특성: 늘 같이 쓰는 챔피언의 시너지는 붙이지 않음.
+// 가렌·카이사가 기사(Knight), 오공은 늘 가렌이나 카이사와 같이 나와서 기사가 늘 있지만 오공 특성은 원숭이(Monkey)만.
+// 가렌은 기사 상징을 든 판도 있음 (상징은 인원에서 뺌)
+{
+  await pgl.query('DELETE FROM t_unit_trait_sums'); await pgl.query('DELETE FROM t_unit_pairs');
+  // 앞의 새 세트 시험이 세트를 19로 바꿔 둠 → 18세트로 되돌림
+  await pgl.query('DELETE FROM t_patches'); await w.setMeta(env, 'tft_set', 18).run();
+  const boards = [['G', 'W'], ['K', 'W'], ['G', 'K', 'W'], ['G', 'K']];
+  const pick = (b, i) => b.map(c => unit({ G: 'TFT18_Garen', K: 'TFT18_Kaisa', W: 'TFT18_Wukong' }[c], 1, 0, c === 'G' && i % 3 === 0 ? ['TFT18_Knight_Emblem'] : []));
+  const ps = { label: '18.5', set: 18 };
+  for (let g = 0; g < 6; g++) {
+    const agg = new Map();
+    w.addMatch(agg, { metadata: { match_id: 'KR_T' + g }, info: {
+      queue_id: 1100, tft_set_number: 18, game_datetime: Date.parse('2026-10-30T12:00:00+09:00') + g,
+      participants: [1, 2, 3, 4, 5, 6, 7, 8].map(p => {
+        const b = boards[p % 4], units = pick(b, p);
+        const knights = b.filter(c => c !== 'W').length + (units.some(u => u.itemNames.length) ? 1 : 0);
+        const traits = [{ name: 'TFT18_Knight', num_units: knights, style: 1, tier_current: knights >= 2 ? 1 : 0 }];
+        if (b.includes('W')) traits.push({ name: 'TFT18_Monkey', num_units: 1, style: 3, tier_current: 1 });
+        return { placement: p, level: 8, puuid: 'q' + p, traits, units };
+      }),
+    } }, ps);
+    await w.save(env, agg, ['KR_T' + g], Date.now(), ps, 'DIAMOND');
+  }
+  const t = (await read(await w.unitCosts(env))).traits;
+  ok(JSON.stringify(t.TFT18_Garen) === '["TFT18_Knight"]' && JSON.stringify(t.TFT18_Kaisa) === '["TFT18_Knight"]' && JSON.stringify(t.TFT18_Wukong) === '["TFT18_Monkey"]',
+    `늘 같이 쓰는 챔피언 시너지는 안 붙임: 가렌 ${t.TFT18_Garen}, 카이사 ${t.TFT18_Kaisa}, 오공 ${t.TFT18_Wukong}`);
 }

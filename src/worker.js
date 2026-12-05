@@ -889,19 +889,62 @@ async function itemPairs(url, env) {
 }
 
 // 챔피언 코스트·특성: 지금 패치 게임 기록으로 셈. 새 세트가 나오고 챔피언 자료(Community Dragon)가 아직 없을 때 씀
-// costs: { 챔피언 id: 코스트 } (rarity로), traits: { 챔피언 id: [시너지 id] } (그 챔피언이 나온 모든 판에 있던 시너지. 30판 넘게 나온 챔피언만)
+// costs: { 챔피언 id: 코스트 } (rarity로), traits: { 챔피언 id: [시너지 id] } (30판 넘게 나온 챔피언만, unitTraitsFrom)
 const UNIT_TRAIT_MIN = 30;
 async function unitCosts(env) {
   const patch = await defaultPatch(env, TIERS);
   if (!patch) return json({ patch: null, costs: {}, traits: {} });
-  const [costRows, traitRows] = await Promise.all([
+  const [costRows, sums, pairs] = await Promise.all([
     env.DB.prepare('SELECT unit, MAX(rarity) AS rarity FROM t_deck_units WHERE patch = ? GROUP BY unit').bind(patch).all(),
-    env.DB.prepare(`SELECT t.unit, t.trait FROM t_unit_traits t JOIN t_unit_traits g ON g.patch = t.patch AND g.unit = t.unit AND g.trait = ''
-      WHERE t.patch = ? AND t.trait <> '' AND t.n = g.n AND g.n > ?`).bind(patch, UNIT_TRAIT_MIN).all(),
+    // 후보: 그 챔피언이 나온 모든 판에 있던 시너지 (특성이면 늘 1명 이상이라 반드시 들어감)와 '' 줄(나온 판 수)
+    env.DB.prepare(`SELECT t.unit, t.trait, t.n, t.y FROM t_unit_trait_sums t JOIN t_unit_trait_sums g ON g.patch = t.patch AND g.unit = t.unit AND g.trait = ''
+      WHERE t.patch = ? AND t.n = g.n`).bind(patch).all(),
+    env.DB.prepare('SELECT a, b, n FROM t_unit_pairs WHERE patch = ?').bind(patch).all(),
   ]);
-  const traits = {};
-  for (const r of traitRows.results) (traits[r.unit] = traits[r.unit] || []).push(r.trait);
-  return json({ patch, costs: Object.fromEntries(costRows.results.map(r => [r.unit, RARITY_COST[r.rarity] || 1])), traits });
+  return json({ patch, costs: Object.fromEntries(costRows.results.map(r => [r.unit, RARITY_COST[r.rarity] || 1])), traits: unitTraitsFrom(sums.results, pairs.results) });
+}
+
+// 후보 시너지 중 진짜 특성 고르기. "늘 같이 있던 시너지"만으로는 늘 같이 쓰는 챔피언의 시너지까지 붙음 (예: 아리 + 경호대 챔피언)
+// 그래서 시너지마다: 보드의 그 시너지 인원(상징 뺌) = 그 보드에 있는 특성 챔피언 수 를 모든 판에서 합친 식
+//   (챔피언 X가 나온 판의 인원 합) = Σ_Y (X·Y가 같이 나온 판 수) × (Y가 그 특성이면 1, 아니면 0)
+// 을 후보 챔피언끼리 풀어서 0.5 넘는 챔피언만 그 특성으로 봄. 상징 없이 인원을 늘리는 증강이 있어 딱 0·1로 나오지는 않음
+function unitTraitsFrom(sums, pairs) {
+  const total = {}, cand = {};
+  for (const r of sums) if (r.trait === '') total[r.unit] = Number(r.n);
+  for (const r of sums) if (r.trait !== '') (cand[r.trait] = cand[r.trait] || []).push({ unit: r.unit, y: Number(r.y) });
+  const pair = new Map(pairs.map(p => [p.a + '\n' + p.b, Number(p.n)]));
+  const together = (x, y) => x === y ? total[x] : pair.get(x < y ? x + '\n' + y : y + '\n' + x) || 0;
+  const out = {};
+  for (const [trait, list] of Object.entries(cand)) {
+    const m = solveLinear(list.map(r => list.map(s => together(r.unit, s.unit))), list.map(r => r.y));
+    list.forEach((r, i) => { if (m[i] > 0.5 && total[r.unit] > UNIT_TRAIT_MIN) (out[r.unit] = out[r.unit] || []).push(trait); });
+  }
+  return out;
+}
+// A·x = b 풀기 (가우스 소거). 늘 같이 나와서 구분이 안 되는 챔피언은 1(특성)로 둠
+function solveLinear(A, b) {
+  const n = b.length, M = A.map((row, i) => [...row, b[i]]), x = Array(n).fill(1), pivots = [];
+  const tiny = 1e-9 * Math.max(1, ...A.flat().map(Math.abs));
+  for (let c = 0, r = 0; c < n && r < n; c++) {
+    let best = r;
+    for (let i = r + 1; i < n; i++) if (Math.abs(M[i][c]) > Math.abs(M[best][c])) best = i;
+    if (Math.abs(M[best][c]) < tiny) continue;
+    [M[r], M[best]] = [M[best], M[r]];
+    for (let i = 0; i < n; i++) if (i !== r) {
+      const f = M[i][c] / M[r][c];
+      if (f) for (let j = c; j <= n; j++) M[i][j] -= f * M[r][j];
+    }
+    pivots.push([r, c]);
+    r++;
+  }
+  // 구분이 안 되는 칸(pivot 없음)은 1로 두고 나머지를 풂
+  const free = new Set([...Array(n).keys()].filter(c => !pivots.some(p => p[1] === c)));
+  for (const [r, c] of pivots) {
+    let v = M[r][n];
+    for (const f of free) v -= M[r][f] * 1;
+    x[c] = v / M[r][c];
+  }
+  return x;
 }
 
 // 3신기(일반 완성 아이템 3개 조합): ?unit=챔피언 (그 챔피언의 3신기) 또는 ?item=아이템 (그 아이템이 들어간 모든 챔피언의 3신기)
@@ -1109,7 +1152,7 @@ const SEEN_KEEP_DAYS = 30;
 // - 이미 본 게임 목록: 30일 지난 것 (중복 확인에는 최근 게임만 필요)
 // - 지금 세트보다 이전 세트의 통계와 덱 보드 예시 (세트가 바뀌면 챔피언·특성이 달라져서 필요 없음)
 // 패치별로 쌓는 통계 표 (패치를 지울 때 함께 지움)
-const PATCH_TABLES = ['t_patches', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_unit_item_pairs', 't_unit_builds', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples', 't_unit_traits'];
+const PATCH_TABLES = ['t_patches', 't_decks', 't_deck_units', 't_deck_unit_items', 't_unit_items', 't_unit_item_pairs', 't_unit_builds', 't_deck_emblem_sets', 't_deck_emblem_set_units', 't_deck_traits', 'deck_examples', 't_unit_trait_sums', 't_unit_pairs'];
 const PATCH_KEEP_AFTER_NEXT = 1 * 86400e3;
 // 1판짜리 줄 정리: 하루에 한 번(정리가 6시간마다라 23시간으로), 시작한 지 하루 지난 패치만. [표, 티어를 뺀 묶는 칸]
 const PRUNE_EVERY = 23 * 3600e3, PRUNE_AFTER = 1 * 86400e3;
@@ -1351,7 +1394,7 @@ function addMatch(agg, m, patchState) {
   if (i.tft_set_number < patchState.set) return;
   const patch = patchForTime(i.game_datetime, patchState);
   if (!patch) return;
-  if (!agg.has(patch)) agg.set(patch, { matches: 0, decks: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), itemPairs: new Map(), unitBuilds: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), deckTraits: new Map(), unitTraits: new Map(), examples: [] });
+  if (!agg.has(patch)) agg.set(patch, { matches: 0, decks: new Map(), deckUnits: new Map(), deckItems: new Map(), unitItems: new Map(), itemPairs: new Map(), unitBuilds: new Map(), emblemSets: new Map(), emblemSetUnits: new Map(), deckTraits: new Map(), unitTraits: new Map(), unitPairs: new Map(), examples: [] });
   const a = agg.get(patch);
   a.matches++;
   // 게임 데이터에 어떤 항목이 오는지 상태 확인용으로 기록 (증강 포함 여부 등)
@@ -1400,12 +1443,28 @@ function addMatch(agg, m, patchState) {
         b.place_sum += place;
       }
     }
-    // 챔피언 특성 알아내기: 챔피언마다 나온 판 수('' 줄)와 그 판에 있던 시너지(1명이라도)별 판 수
-    const present = ['', ...(p.traits || []).filter(t => t.num_units > 0).map(t => t.name)];
-    for (const id of counted) for (const t of present) {
-      const k = id + '\n' + t;
-      a.unitTraits.set(k, (a.unitTraits.get(k) || 0) + 1);
+    // 챔피언 특성 알아내기 (unitTraitsFrom): 챔피언마다 나온 판 수('' 줄), 그 판에 있던 시너지별 판 수와
+    // 그 시너지 인원 합(상징 수는 뺌 → 특성을 가진 챔피언 수), 두 챔피언이 같이 나온 판 수
+    const emblems = {};
+    for (const u of units) for (const it of u.itemNames || []) {
+      const m = /^(.+)_Emblem$/i.exec(it);
+      if (m) emblems[m[1].toLowerCase()] = (emblems[m[1].toLowerCase()] || 0) + 1;
     }
+    const present = [['', 0], ...(p.traits || []).filter(t => t.num_units > 0).map(t => [t.name, Math.max(0, t.num_units - (emblems[t.name.toLowerCase()] || 0))])];
+    const onBoard = [...counted].sort();
+    onBoard.forEach((id, i) => {
+      for (const [t, y] of present) {
+        const k = id + '\n' + t;
+        let ut = a.unitTraits.get(k);
+        if (!ut) a.unitTraits.set(k, ut = { n: 0, y: 0 });
+        ut.n++;
+        ut.y += y;
+      }
+      for (const other of onBoard.slice(i + 1)) {
+        const k = id + '\n' + other;
+        a.unitPairs.set(k, (a.unitPairs.get(k) || 0) + 1);
+      }
+    });
     const d = deckOf(p);
     if (!d) continue;
     const s = bump(a.decks, d.id, place, 0, d.sample);
@@ -1595,9 +1654,12 @@ async function save(env, agg, done, now, patchState, tier) {
     stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum)', 6,
       [...a.unitItems.values()].map(i => [patch, tier, i.unit, i.item, i.n, i.place_sum]),
       'ON CONFLICT(patch, tier, unit, item) DO UPDATE SET n = t_unit_items.n + excluded.n, place_sum = t_unit_items.place_sum + excluded.place_sum'));
-    stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_traits (patch, unit, trait, n)', 4,
-      [...a.unitTraits].map(([k, n]) => [patch, ...k.split('\n'), n]),
-      'ON CONFLICT(patch, unit, trait) DO UPDATE SET n = t_unit_traits.n + excluded.n'));
+    stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_trait_sums (patch, unit, trait, n, y)', 5,
+      [...a.unitTraits].map(([k, t]) => [patch, ...k.split('\n'), t.n, t.y]),
+      'ON CONFLICT(patch, unit, trait) DO UPDATE SET n = t_unit_trait_sums.n + excluded.n, y = t_unit_trait_sums.y + excluded.y'));
+    stmts.push(...bulkInsert(db, 'INSERT INTO t_unit_pairs (patch, a, b, n)', 4,
+      [...a.unitPairs].map(([k, n]) => [patch, ...k.split('\n'), n]),
+      'ON CONFLICT(patch, a, b) DO UPDATE SET n = t_unit_pairs.n + excluded.n'));
     // 덱마다 예시 보드는 6개까지만 (이미 6개면 아무것도 쓰지 않음). 한 회차에 최대 20개만 시도
     for (const e of a.examples.slice(0, 20)) {
       stmts.push(db.prepare('INSERT INTO deck_examples (patch, deck, placement, level, board, created) SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS INTEGER), CAST(? AS INTEGER), CAST(? AS TEXT), CAST(? AS BIGINT) WHERE (SELECT COUNT(*) FROM deck_examples WHERE patch = ? AND deck = ?) < 6')
