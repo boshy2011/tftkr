@@ -225,7 +225,8 @@
   let champInfo = {}, champSet = 0, unitCost = {}, champInfoPromise = null;
   function loadChampInfo() {
     if (!champInfoPromise) {
-      const costs = api('/api/unit-costs').then(j => { unitCost = j.costs || {}; }).catch(() => {});
+      let units = {};
+      const costs = api('/api/unit-costs').then(j => { units = j; unitCost = j.costs || {}; }).catch(() => {});
       const info = fetch((API || '') + '/champions.json').then(r => r.json())
         .then(j => {
           champInfo = j.champions || {};
@@ -233,7 +234,17 @@
           // 형태 이름은 붙여서 "럭스(지옥불)"
           Object.values(champInfo).forEach(c => { if (c.name) c.name = c.name.replace(' (', '('); });
         }).catch(() => {});
-      champInfoPromise = Promise.all([costs, info]);
+      champInfoPromise = Promise.all([costs, info, loadDD()]).then(() => {
+        // 새 세트인데 champions.json이 아직 지난 세트 것이면: 게임 기록으로 알아낸 특성으로 챔피언 정보를 만듦
+        // (스킬·능력치는 없음. Community Dragon에 새 세트 자료가 나오면 champions.json을 다시 만들기)
+        const live = parseInt(units.patch, 10);
+        if (!live || live === champSet) return;
+        champSet = live;
+        champInfo = {};
+        Object.keys(unitCost).forEach(id => {
+          champInfo[champKey(id)] = { name: champ(id).name, cost: unitCost[id], traits: ((units.traits || {})[id] || []).map(t => trait(t).name) };
+        });
+      });
     }
     return champInfoPromise;
   }
@@ -244,7 +255,13 @@
   const champ = id => lookup(dd.champs, id);
   // 코스트: 게임 기록으로 센 코스트 → 챔피언 자료(같은 세트일 때만) → 이 판의 rarity → Data Dragon 순서
   const costOf = (id, rarity) => unitCost[id] || (champInfo[champKey(id)] || {}).cost || RARITY_COST[rarity] || champ(id).cost || 1;
-  const item = id => lookup(dd.items, id);
+  // Riot 자료에 없는 상징(예: 새 세트의 DA_GlitterBomb19_Emblem)은 그 시너지 이름·아이콘으로 "… 상징"
+  const item = id => {
+    const it = lookup(dd.items, id), m = /^(.+?)_?Emblem$/i.exec(String(id));
+    if (it.img || !m) return it;
+    const t = trait(m[1]);
+    return t.img ? { name: t.name + ' 상징', img: t.img, cost: 0 } : it;
+  };
   const trait = id => lookup(dd.traits, id);
   // 그림이 안 열리면 대신할 그림이 있으면 그걸로, 없으면 숨김
   const onErr = src => FALLBACK[src]
@@ -1660,7 +1677,8 @@
         '<div class="ct-traits">' + (info.traits || []).map(esc).join(' · ') + '</div></div></div>' +
       (info.stats ? '<div class="ct-stats">' + stat('체력', s.hp) + stat('공격력', s.ad) + stat('방어력', s.armor) + stat('마법 저항', s.mr) +
         stat('공격 속도', s.as) + stat('사거리', s.range) + stat('마나', (s.startMana || 0) + '/' + s.mana) + '</div>' : '') +
-      (ab.name ? '<div class="ct-skill">' + (ab.icon ? img(ab.icon, 'ct-skill-img', ab.name) : '') + '<b>' + esc(ab.name) + '</b></div><div class="ct-desc">' + desc + '</div>' : '') +
+      (ab.name ? '<div class="ct-skill">' + (ab.icon ? img(ab.icon, 'ct-skill-img', ab.name) : '') + '<b>' + esc(ab.name) + '</b></div><div class="ct-desc">' + desc + '</div>'
+        : '<div class="ct-note">스킬·능력치는 Riot이 이번 세트 챔피언 자료를 공개하면 보여 드려요.</div>') +
       // 덱 목록의 그림에는 덱 통계가 없어서 챔피언 정보만 보여 줌
       (el.dataset.rate == null ? (el.closest('.deck-comp') ? '<div class="ct-note">덱을 누르면 이 덱에서의 등장률과 추천 아이템을 볼 수 있어요.</div>' : '') :
         '<div class="ct-sec">이 덱에서 <span>등장률 ' + esc(el.dataset.rate) + ' · 1성 ' + s1 + ' · 2성 ' + s2 + ' · 3성 ' + s3 + '</span></div>' +
