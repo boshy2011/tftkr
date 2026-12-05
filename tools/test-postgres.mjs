@@ -15,7 +15,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
   `import { UNIT_FORMS, FORM_UNIT_TRAITS, FORM_EMBLEMS } from ${JSON.stringify(new URL('src/unit-forms.js', root).href)};\n` +
-  src + '\nexport { NEXT_SET, save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, pickPlayer };\n';
+  src + '\nexport { NEXT_SET, save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, unitCosts, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, pickPlayer };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
@@ -96,6 +96,19 @@ ok(st.ok && st.players === 0, `상태 확인: ${JSON.stringify({ players: st.pla
 
 const seen = (await pgl.query('SELECT COUNT(*) AS n FROM seen')).rows[0].n;
 ok(Number(seen) === 2, `처리한 게임 기록: ${seen}개`);
+
+// 챔피언 특성 알아내기: 챔피언마다 나온 판 수('' 줄)와 그 판에 있던 시너지별 판 수가 쌓이고,
+// 30판 넘게 나온 챔피언에서 나온 모든 판에 있던 시너지만 그 챔피언의 특성으로 돌려줌
+{
+  const ut = (await pgl.query("SELECT unit, trait, n FROM t_unit_traits WHERE unit = 'TFT18_Sett' ORDER BY trait")).rows;
+  ok(ut.length === 2 && ut[0].trait === '' && Number(ut[0].n) === 16 && ut[1].trait === 'TFT18_Brawler' && Number(ut[1].n) === 16, `챔피언 특성 판 수: ${JSON.stringify(ut)}`);
+  const few = await read(await w.unitCosts(env));
+  await pgl.query("UPDATE t_unit_traits SET n = 40 WHERE unit = 'TFT18_Sett'");
+  await pgl.query("INSERT INTO t_unit_traits (patch, unit, trait, n) VALUES ('18.5c', 'TFT18_Sett', 'TFT18_Sorcerer', 39)");
+  const many = await read(await w.unitCosts(env));
+  ok(!few.traits.TFT18_Sett && JSON.stringify(many.traits.TFT18_Sett) === '["TFT18_Brawler"]' && many.costs.TFT18_Sett === 2,
+    `챔피언 특성: 16판 ${JSON.stringify(few.traits.TFT18_Sett)}, 40판 ${JSON.stringify(many.traits.TFT18_Sett)} (39판만 있던 시너지는 뺌), 코스트 ${many.costs.TFT18_Sett}`);
+}
 
 // 상징 추천: 덱에서 상징을 든 기록이 있으면 그 덱과 덱 성적을 같이 돌려줌
 await pgl.query("INSERT INTO t_deck_unit_items (patch, tier, deck, unit, item, n, place_sum) VALUES ('18.5c', 'DIAMOND', $1, 'TFT18_Sett', 'TFT18_Item_BrawlerEmblem', 3, 9)", [d0.id]);
