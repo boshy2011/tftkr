@@ -242,7 +242,7 @@
         champSet = live;
         champInfo = {};
         Object.keys(unitCost).forEach(id => {
-          champInfo[champKey(id)] = { name: champ(id).name, cost: unitCost[id], traits: ((units.traits || {})[id] || []).map(t => trait(t).name) };
+          champInfo[champKey(id)] = { name: champ(id).name, cost: costOf(id), traits: ((units.traits || {})[id] || []).map(t => trait(t).name) };
         });
       });
     }
@@ -253,8 +253,10 @@
   const champKey = id => (champSet && idSet(id) && idSet(id) !== champSet ? '~' : '') +
     String(id).replace(/^(DA|TFT\d*)_/, '').replace(/\d+/g, '').replace(/_(AD|AP|Base)$/, '').replace(/_/g, '').toLowerCase();
   const champ = id => lookup(dd.champs, id);
-  // 코스트: 게임 기록으로 센 코스트 → 챔피언 자료(같은 세트일 때만) → 이 판의 rarity → Data Dragon 순서
-  const costOf = (id, rarity) => unitCost[id] || (champInfo[champKey(id)] || {}).cost || RARITY_COST[rarity] || champ(id).cost || 1;
+  // 코스트: Riot Data Dragon에 그 챔피언 id가 그대로 있으면 그 코스트 (19세트 스미치·소나처럼 5티어인데 7코스트인 챔피언이 있어서
+  // 게임 기록의 rarity로는 5로 잘못 나옴) → 게임 기록으로 센 코스트 → 챔피언 자료(같은 세트일 때만) → 이 판의 rarity 순서
+  const ddCost = id => ((dd.champs && dd.champs.exact[id]) || {}).cost;
+  const costOf = (id, rarity) => ddCost(id) || unitCost[id] || (champInfo[champKey(id)] || {}).cost || RARITY_COST[rarity] || 1;
   // Riot 자료에 없는 상징(예: 새 세트의 DA_GlitterBomb19_Emblem)은 그 시너지 이름·아이콘으로 "… 상징"
   const item = id => {
     const it = lookup(dd.items, id), m = /^(.+?)_?Emblem$/i.exec(String(id));

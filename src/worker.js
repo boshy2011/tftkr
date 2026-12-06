@@ -1013,7 +1013,8 @@ async function explainProbe(env) {
   const tiers = SNAP_TIERS.split(',');
   const patch = (await env.DB.prepare('SELECT patch FROM t_patches ORDER BY updated DESC LIMIT 1').first()).patch;
   const decks = (await env.DB.prepare(`SELECT id FROM t_decks WHERE patch = ? AND tier IN (${inList(tiers)}) GROUP BY id ORDER BY SUM(games) DESC LIMIT 150`).bind(patch, ...tiers).all()).results.map(r => r.id);
-  const one = decks.slice(0, 3), units = ['DA_18_Ezreal', 'DA_Draven18', 'DA_18_Kennen'];
+  const one = decks.slice(0, 3);
+  const units = (await env.DB.prepare('SELECT unit FROM t_deck_units WHERE patch = ? GROUP BY unit ORDER BY SUM(games) DESC LIMIT 3').bind(patch).all()).results.map(r => r.unit);
   const T = inList(tiers), P = [patch, ...tiers];
   const qs = {
     decks: [`SELECT id, SUM(games) AS games FROM t_decks WHERE patch = ? AND tier IN (${T}) GROUP BY id HAVING SUM(games) >= 3 ORDER BY games DESC LIMIT 500`, P],
