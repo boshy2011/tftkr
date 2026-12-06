@@ -1393,6 +1393,8 @@ async function refreshLadder(env, r) {
   return unique.length;
 }
 
+// 이름이 "시너지_Emblem" 꼴이 아닌 상징 → 시너지 (Riot이 19세트 신동 상징 id를 TFT_Emblem_CHANGEME로 둠. Data Dragon 이름은 "신동 상징")
+const EMBLEM_TRAIT = { TFT_Emblem_CHANGEME: 'DA_Prodigy19' };
 function addMatch(agg, m, patchState) {
   const i = m.info;
   if (i.queue_id !== QUEUE_RANKED) return;
@@ -1459,8 +1461,8 @@ function addMatch(agg, m, patchState) {
     // 그 시너지 인원 합(상징 수는 뺌 → 특성을 가진 챔피언 수), 두 챔피언이 같이 나온 판 수
     const emblems = {};
     for (const u of units) for (const it of u.itemNames || []) {
-      const m = /^(.+)_Emblem$/i.exec(it);
-      if (m) emblems[m[1].toLowerCase()] = (emblems[m[1].toLowerCase()] || 0) + 1;
+      const t = EMBLEM_TRAIT[it] || (/^(.+)_Emblem$/i.exec(it) || [])[1];
+      if (t) emblems[t.toLowerCase()] = (emblems[t.toLowerCase()] || 0) + 1;
     }
     const present = [['', 0], ...(p.traits || []).filter(t => t.num_units > 0).map(t => [t.name, Math.max(0, t.num_units - (emblems[t.name.toLowerCase()] || 0))])];
     const onBoard = [...counted].sort();
