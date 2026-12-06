@@ -412,7 +412,11 @@ async function player(url, env) {
       riot(env, `https://${r.regional}.api.riotgames.com/tft/match/v1/matches/by-puuid/${acc.puuid}/ids?start=${start}&count=${count}`),
     ]);
     const db = await dbOpen;
-    const matches = await getMatches(env, r.regional, ids, db && db.env.DB);
+    const all = await getMatches(env, r.regional, ids, db && db.env.DB);
+    // 지난 세트 게임은 보여 주지 않음. 게임 목록은 최신 순이라 지난 세트 게임이 나오면 그 뒤도 모두 지난 세트 → 더 보기 없음
+    const set = Math.max(liveSet(), Number(db ? await getMeta(db.env, 'tft_set').catch(() => 0) : 0) || 0);
+    const matches = all.filter(m => !(m.set < set));
+    const oldSet = matches.length < all.length;
     const solo = (league || []).find(l => l.queueType === 'RANKED_TFT');
     const lpLog = db && !start ? await lpHistory(db.env.DB, acc.puuid, solo).catch(() => []) : [];
 
@@ -427,9 +431,9 @@ async function player(url, env) {
       matches,
       lpLog,
       // Riot 요청 한도에 걸려 못 받은 게임 수 (화면에서 안내)
-      missing: ids.length - matches.length,
+      missing: ids.length - all.length,
       start,
-      more: ids.length === count,
+      more: ids.length === count && !oldSet,
     }, 200, 60);
   } finally {
     dbOpen.then(db => db && db.close()).catch(() => {});

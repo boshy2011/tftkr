@@ -563,7 +563,7 @@
     h += playerSummary(shown, a.puuid);
 
     h += '<div class="matches">';
-    if (!shown.length) h += '<div class="state"><b>' + (s.matches.length ? '이 종류의 게임이 없어요' : '최근 게임이 없어요') + '</b></div>';
+    if (!shown.length) h += '<div class="state"><b>' + (s.matches.length ? '이 종류의 게임이 없어요' : '이번 세트 게임이 아직 없어요') + '</b></div>';
     shown.forEach(m => { h += matchCard(m, a.puuid, s.matches.indexOf(m), s.region); });
     h += '</div>';
     if (s.more) h += '<div style="text-align:center;margin-top:14px"><button class="btn ghost" type="button" id="p-more">더 보기</button></div>';
