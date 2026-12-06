@@ -173,6 +173,12 @@
     .replace(/^(tft\d+|tftevent\w*?|da)_(\d+_)?/, '').replace(/([a-z])\d+(_|$)/, '$1$2');
   const pretty = id => String(id || '').replace(/^(TFT\d*|DA)_(\d+_)?(Item_)?/i, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
 
+  // 조사: 끝 글자 받침에 맞춰 이/가, 을/를, 은/는 (한글이 아니면 "이(가)"처럼 둘 다)
+  const josa = (w, pair) => {
+    const c = String(w).replace(/[s)]]+$/, '').slice(-1).charCodeAt(0);
+    if (!(c >= 0xAC00 && c <= 0xD7A3)) return pair[0] + '(' + pair[1] + ')';
+    return (c - 0xAC00) % 28 ? pair[0] : pair[1];
+  };
   function buildIndex(data, kind) {
     const exact = {}, loose = {};
     const entries = Object.keys(data || {}).map(path => {
@@ -237,6 +243,7 @@
       champInfoPromise = Promise.all([costs, info, loadDD()]).then(() => {
         // 새 세트인데 champions.json이 아직 지난 세트 것이면: 게임 기록으로 알아낸 특성으로 챔피언 정보를 만듦
         // (스킬·능력치는 없음. Community Dragon에 새 세트 자료가 나오면 champions.json을 다시 만들기)
+        nameTwins(units.traits || {});
         const live = parseInt(units.patch, 10);
         if (!live || live === champSet) return;
         champSet = live;
@@ -247,6 +254,19 @@
       });
     }
     return champInfoPromise;
+  }
+  // 이름이 같은 챔피언(19세트 트루 데미지 아칼리·K/DA 아칼리)은 저만 가진 시너지를 붙여서 "아칼리(K/DA)"
+  function nameTwins(traits) {
+    const by = {};
+    Object.keys(unitCost).forEach(id => {
+      const e = dd.champs && dd.champs.exact[id];
+      if (e) (by[e.name] = by[e.name] || []).push(id);
+    });
+    Object.values(by).filter(ids => ids.length > 1).forEach(ids => ids.forEach(id => {
+      const own = (traits[id] || []).filter(t => !/UniqueTrait/i.test(t) && !ids.some(o => o !== id && (traits[o] || []).includes(t)));
+      const tag = own.length ? trait(own[0]).name : '';
+      if (tag) dd.champs.exact[id] = Object.assign({}, dd.champs.exact[id], { name: dd.champs.exact[id].name + '(' + tag + ')' });
+    }));
   }
   const idSet = id => Number((/(\d+)/.exec(String(id)) || [])[1]) || 0;
   // 다른 세트 챔피언이면 champions.json에 없는 열쇠(앞에 ~)를 돌려줘서 지난 세트 스킬·코스트가 붙지 않게 함
@@ -924,8 +944,8 @@
     return emblems.map(e => {
       const x = item(e.id), who = e.holderRate >= 0.4 ? champ(e.holder).name : '';
       const label = emblemName(e.id) + ' 상징', core = e.always || e.rate >= EMBLEM_CORE, p = Math.round(e.rate * 100);
-      const tip = core ? '이 덱 판의 ' + p + '%에서 ' + esc(label) + '을(를) 썼어요' + (who ? ' · 주로 ' + esc(who) : '')
-        : esc(label) + '은(는) 있으면 넣는 선택 상징이에요 (이 덱 판의 ' + p + '%) · 없어도 가는 덱';
+      const tip = core ? '이 덱 판의 ' + p + '%에서 ' + esc(label) + josa(label, '을를') + ' 썼어요' + (who ? ' · 주로 ' + esc(who) : '')
+        : esc(label) + josa(label, '은는') + ' 있으면 넣는 선택 상징이에요 (이 덱 판의 ' + p + '%) · 없어도 가는 덱';
       return '<span class="em-tag' + (core ? '' : ' opt') + '" title="' + tip + '">' +
         // 꼬리(· 누구 / · 선택)는 휴대폰에서 숨김 (시너지 줄 한 줄에 시너지가 더 보이게)
         // 칸이 좁아서 글자는 "기원자 63% · 아리"처럼 (상징 아이콘이 앞에 있어서 "상징"은 뺌, 마우스를 올리면 전체 설명)
@@ -1249,7 +1269,7 @@
         th('avg', '평균 등수') + th('top4', '순방률') + th('win', '1등률') + th('games', '게임 수') +
       '</tr></thead><tbody>';
 
-    if (!rows.length) h += '<tr><td colspan="8" style="text-align:center;color:var(--muted);font-family:var(--body);padding:24px">조건에 맞는 ' + VIEWS[k].noun + '이(가) 없어요.' + (k === 'decks' ? ' 최소 판수를 낮춰 보세요.' : '') + '</td></tr>';
+    if (!rows.length) h += '<tr><td colspan="8" style="text-align:center;color:var(--muted);font-family:var(--body);padding:24px">조건에 맞는 ' + VIEWS[k].noun + josa(VIEWS[k].noun, '이가') + ' 없어요.' + (k === 'decks' ? ' 최소 판수를 낮춰 보세요.' : '') + '</td></tr>';
     rows.slice(0, 200).forEach((r, i) => {
       let nameCell;
       if (k === 'decks') {
@@ -2269,7 +2289,7 @@
       const a = arts.get(pick), info = item(a.id);
       const rows = a.by.map(b => ({ ...b, avg: avgOf(b), rate: b.n / b.games }));
       h += '<div class="panel" style="margin-top:14px"><div class="em-head">' + img(info.img, 'em-ico big', info.name) +
-        '<div><h2>' + esc(info.name) + '이(가) 어울리는 챔피언</h2><div class="hint">' + esc((info.desc || '').replace(/<[^>]+>/g, '').slice(0, 120)) + (info.desc ? ' · ' : '') + '이 아이템을 들었을 때 평균 등수가 좋은 챔피언 순이에요.</div></div></div>' + rsearchHtml + bmodeHtml +
+        '<div><h2>' + esc(info.name) + josa(info.name, '이가') + ' 어울리는 챔피언</h2><div class="hint">' + esc((info.desc || '').replace(/<[^>]+>/g, '').slice(0, 120)) + (info.desc ? ' · ' : '') + '이 아이템을 들었을 때 평균 등수가 좋은 챔피언 순이에요.</div></div></div>' + rsearchHtml + bmodeHtml +
         tiered(rows, (b, i) => {
           const c = { ...champ(b.unit), name: champLabel(b.unit) };
           return '<div class="ar-row" data-s="' + esc(champSearchText(c.name)) + '"><div class="em-rank">' + (i + 1) + '</div>' +
