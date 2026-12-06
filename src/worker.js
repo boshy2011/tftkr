@@ -158,9 +158,16 @@ function httpError(status, code, message) {
   return e;
 }
 
+const RIOT_TIMEOUT = 15000;
 async function riot(env, url) {
   if (!env.RIOT_API_KEY) throw httpError(500, 'no_key', 'RIOT_API_KEY가 설정되지 않았어요');
-  const res = await fetch(url, { headers: { 'X-Riot-Token': env.RIOT_API_KEY } });
+  // Riot이 답을 안 주면 전적검색이 "불러오는 중"에서 끝없이 멈춰 있어서 15초에 끊음 (riot_error로 처리)
+  let res;
+  try {
+    res = await fetch(url, { headers: { 'X-Riot-Token': env.RIOT_API_KEY }, signal: AbortSignal.timeout(RIOT_TIMEOUT) });
+  } catch (e) {
+    throw httpError(504, 'riot_error', 'Riot API 응답 없음');
+  }
   if (res.ok) return res.json();
   const code = { 400: 'bad_query', 401: 'bad_key', 403: 'bad_key', 404: 'not_found', 429: 'rate_limited' }[res.status] || 'riot_error';
   throw httpError(res.status === 404 ? 404 : res.status === 429 ? 429 : 502, code, `Riot API ${res.status}`);
