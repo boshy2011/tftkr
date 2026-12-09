@@ -934,15 +934,12 @@ async function itemPairs(url, env) {
 // 챔피언 코스트·특성: 지금 패치 게임 기록으로 셈. 새 세트가 나오고 챔피언 자료(Community Dragon)가 아직 없을 때 씀
 // costs: { 챔피언 id: 코스트 } (rarity로), traits: { 챔피언 id: [시너지 id] } (30판 넘게 나온 챔피언만, unitTraitsFrom)
 const UNIT_TRAIT_MIN = 30;
-// 게임 기록으로는 잘못 나오는 19세트 챔피언 특성 (2026-12-10, 19.1c 공개 통계 사이트 목록과 맞춰 봄).
-// 모데카이저·라칸: 그 시너지가 빠진 판이 있어서 못 찾음. 잔나·비에고: 늘 같이 쓰는 덱의 시너지가 붙음.
+// 게임 기록으로 못 찾는 19세트 챔피언 특성.
 // 세라핀: 별 수에 따라 인디(1성) → 떠오르는 별(2성) → 슈퍼스타(3성)로 바뀌어서 "모든 판에 있는 시너지"가 없음.
+// (2026-12-10에 외부 통계 사이트 목록을 보고 모데카이저·라칸·잔나·비에고도 고쳤다가 되돌림: Riot 게임 기록과 맞지 않았음.
+//  비에고 판 1,844판 모두에 학살자, 잔나 판 379판 모두에 신동이 있고, 라칸 판엔 클래식이 거의 없음. 게임 기록이 맞음)
 // Community Dragon에 19세트 챔피언 자료가 나오면 지우기
 const UNIT_TRAIT_FIX = {
-  DA_Mordekaiser19: ['DA_Pentakill19', 'DA_Arcanist19'],
-  DA_Rakan19: ['DA_Choreographer19', 'DA_Virtuosos19', 'DA_Rakan19_UniqueTrait'],
-  DA_Janna19: ['DA_Heavenscale19', 'DA_Janna19_UniqueTrait'],
-  DA_Viego19: ['DA_Pentakill19', 'DA_Choreographer19'],
   DA_Seraphine19_Indie: ['DA_Seraphine19_IndieTrait', 'DA_Seraphine19_RisingStarTrait', 'DA_Seraphine19_SuperstarTrait'],
 };
 async function unitCosts(env) {
