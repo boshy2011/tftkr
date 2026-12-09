@@ -1787,6 +1787,10 @@
     box.innerHTML = '<div class="state"><span>상징 기록을 불러오는 중…</span></div>';
     try {
       const [data] = await Promise.all([api('/api/emblems?tiers=' + asked), loadDD(), loadChampInfo()]);
+      // Riot 아이템 자료에 없는 상징(19세트 하이퍼팝 상징처럼 게임에서 얻을 수 없는데 기록에 몇 번 섞인 것)은 뺌.
+      // 증강으로 받는 상징은 아이템 자료에 없어도 둠. Riot 자료를 못 불러왔으면 거르지 않음
+      const known = dd.items && Object.keys(dd.items.exact).length ? id => !!(dd.items.exact[id] || dd.items.exact[String(id).toLowerCase()]) : () => true;
+      data.emblems = data.emblems.filter(e => isAugEmblem(e.id) || known(e.id));
       emView.data = data;
       emView.tiers = asked;
       emView.open = new Set();
