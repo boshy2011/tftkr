@@ -15,7 +15,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
   `import { UNIT_FORMS, FORM_UNIT_TRAITS, FORM_EMBLEMS } from ${JSON.stringify(new URL('src/unit-forms.js', root).href)};\n` +
-  src + '\nexport { NEXT_SET, save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, unitCosts, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, pickPlayer, hotfixDates, patchForTime, PATCHES };\n';
+  src + '\nexport { NEXT_SET, save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, unitCosts, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, pickPlayer, hotfixDates, patchForTime, PATCHES, fixWrong192 };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
@@ -443,4 +443,21 @@ ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 �
   ok(a.join() === '12-04,12-09' && b.join() === '10-23,10-28' && w.hotfixDates('<p>없음</p>', base).length === 0 &&
     at('2026-12-03T12:00:00+09:00') === '19.1' && at('2026-12-05T12:00:00+09:00') === '19.1b' && at('2026-12-09T05:59:00+09:00') === '19.1b' && at('2026-12-09T06:00:00+09:00') === '19.1c',
     `핫픽스 날짜: 새 모양 ${a}, 예전 모양 ${b}, 12/3 ${at('2026-12-03T12:00:00+09:00')}, 12/5 ${at('2026-12-05T12:00:00+09:00')}, 12/9 06시 ${at('2026-12-09T06:00:00+09:00')}`);
+}
+
+// 19.2로 잘못 올라간 것 바로잡기: 19.2 게임은 19.1c로, 패치 번호는 19.1로, 자동으로 찾은 19.2는 지움 (한 번만)
+{
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('', { status: 404 }); // 19.2 패치 노트 아직 없음
+  await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('19.2', 'DIAMOND', 815, 0)");
+  await pgl.query("INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum) VALUES ('19.2', 'DIAMOND', 'DA_Jinx19', '', 3, 9)");
+  await w.setMeta(env, 'tft_patch', '19.2').run();
+  await w.setMeta(env, 'patch_extra', JSON.stringify([{ patch: '19.1', from: 1 }, { patch: '19.2', from: 2 }])).run();
+  await w.setMeta(env, 'patch_start:19.2', 2).run();
+  const fixed = await w.fixWrong192(env), again = await w.fixWrong192(env);
+  globalThis.fetch = realFetch;
+  const pats = (await pgl.query("SELECT DISTINCT patch FROM t_patches WHERE patch LIKE '19.%' UNION SELECT DISTINCT patch FROM t_unit_items WHERE patch LIKE '19.%'")).rows.map(r => r.patch).sort().join();
+  const extra = JSON.parse(await w.getMeta(env, 'patch_extra')).map(e => e.patch).join();
+  ok(fixed && !again && pats === '19.1c' && await w.getMeta(env, 'tft_patch') === '19.1' && extra === '19.1' && !(await w.getMeta(env, 'patch_start:19.2')),
+    `19.2 바로잡기: 기록 패치 ${pats}, 패치 번호 ${await w.getMeta(env, 'tft_patch')}, 자동 패치 ${extra}, 두 번째는 안 함 ${!again}`);
 }

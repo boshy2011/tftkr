@@ -169,6 +169,8 @@ async function riot(env, url) {
     throw httpError(504, 'riot_error', 'Riot API 응답 없음');
   }
   if (res.ok) return res.json();
+  // 다른 앱의 키로 바뀌면 예전 키로 받은 puuid를 못 읽음 ("Exception decrypting")
+  if (res.status === 400 && /decrypt/i.test(await res.text().catch(() => ''))) throw httpError(502, 'bad_puuid', 'Riot API 400 puuid');
   const code = { 400: 'bad_query', 401: 'bad_key', 403: 'bad_key', 404: 'not_found', 429: 'rate_limited' }[res.status] || 'riot_error';
   throw httpError(res.status === 404 ? 404 : res.status === 429 ? 429 : 502, code, `Riot API ${res.status}`);
 }
@@ -264,7 +266,7 @@ async function findNewPatches(env, state, now) {
   add(state.label, now);
   const base = list.find(p => p.patch === state.label);
   try {
-    const res = await fetch(`https://teamfighttactics.leagueoflegends.com/ko-kr/news/game-updates/teamfight-tactics-patch-${state.label.replace('.', '-')}`);
+    const res = await fetch(notesUrl(state.label));
     // 일정표(PATCHES)에 이미 있는 핫픽스와 하루 안쪽으로 겹치는 날짜는 같은 핫픽스로 보고 건너뜀.
     // 새 날짜는 그 패치의 마지막 글자 다음 글자로 (19.1c 다음은 19.1d)
     if (res.ok) hotfixDates(await res.text(), base.from).forEach(from => {
@@ -283,34 +285,51 @@ function patchOf(version, fallback = 'unknown') {
   return m ? `${m[1]}.${m[2]}` : fallback;
 }
 
-// TFT 패치 번호(예: 18.5) 구하기.
-// Riot 게임 기록에는 패치 번호가 없어서("TFT Unreal Version ?.?.?.?"), Data Dragon 버전(롤 기준, 예: 16.21)이
-// 바뀔 때마다 TFT 패치를 하나씩 올리고, 새 세트가 나오면 "세트.1"로 다시 시작함.
-// 핫픽스(18.5b, 18.5c)는 Data Dragon 버전이 그대로라 같은 패치로 묶임.
+// TFT 패치 번호(예: 19.2) 구하기.
+// Riot 게임 기록에는 패치 번호가 없어서("TFT Unreal Version ?.?.?.?"), 공식 한국어 패치 노트에 다음 본 패치 노트
+// (teamfight-tactics-patch-19-2)가 올라오면 그 패치로 올림. 시작 시각은 노트가 올라온 뒤 첫 한국 시간 오전 6시
+// (19.1: 12/2 오전 4시 게시 → 12/2 오전 6시, 18.5: 10/21 오전 3시 게시 → 10/21 오전 6시).
+// 예전에는 Data Dragon(롤) 버전이 바뀔 때 올렸는데, 19세트부터 롤과 패치 날짜가 달라서
+// 2026-12-09 롤 16.24에 19.2로 잘못 올라감 (실제로는 19.1c). 새 세트가 나오면 "세트.1"로 다시 시작함 (addMatch)
+const notesUrl = patch => `https://teamfighttactics.leagueoflegends.com/ko-kr/news/game-updates/teamfight-tactics-patch-${patch.replace('.', '-')}/`;
+// 패치 노트가 있으면 그 패치 시작 시각, 없으면 null
+async function patchNotesStart(patch) {
+  const res = await fetch(notesUrl(patch));
+  if (!res.ok) return null;
+  const m = /"datePublished":"([^"]+)"/.exec(await res.text());
+  const pub = m ? Date.parse(m[1]) : NaN;
+  if (!pub) return null;
+  const day = patchDayStart(pub);
+  return day < pub ? day + 86400e3 : day;
+}
 async function tftPatch(env) {
-  const [ddVersion, checked, label, set, extra] = await Promise.all(
-    ['dd_version', 'dd_checked', 'tft_patch', 'tft_set', 'patch_extra'].map(k => getMeta(env, k)));
+  const [checked, label, set, extra] = await Promise.all(
+    ['dd_checked', 'tft_patch', 'tft_set', 'patch_extra'].map(k => getMeta(env, k)));
   const state = { label: label || 'unknown', set: Number(set) || 0, extra: [] };
   try { state.extra = JSON.parse(extra || '[]'); } catch (e) { /* 깨진 값이면 비움 */ }
   if (Date.now() - (Number(checked) || 0) < 3 * 3600e3) return state;
   try {
-    const versions = await fetch('https://ddragon.leagueoflegends.com/api/versions.json').then(r => r.json());
-    const latest = patchOf(versions[0]);
     const stmts = [setMeta(env, 'dd_checked', Date.now())];
-    if (latest !== 'unknown' && !ddVersion) {
-      // 새 DB라 기록이 없으면 지금 Data Dragon 버전 = 패치 일정의 마지막 패치로 보고 시작 (번호는 올리지 않음)
+    let from = null;
+    if (!label) {
+      // 새 DB라 기록이 없으면 패치 일정의 마지막 패치로 시작
       const last = PATCHES[PATCHES.length - 1].patch;
       state.label = basePatch(last);
       state.set = setOf(last);
-      stmts.push(setMeta(env, 'dd_version', latest), setMeta(env, 'tft_patch', state.label), setMeta(env, 'tft_set', state.set));
-    } else if (latest !== 'unknown' && latest !== ddVersion) {
+      stmts.push(setMeta(env, 'tft_patch', state.label), setMeta(env, 'tft_set', state.set));
+    } else {
       const [s, n] = state.label.split('.').map(Number);
-      if (s && n) state.label = `${s}.${n + 1}`;
-      stmts.push(setMeta(env, 'dd_version', latest), setMeta(env, 'tft_patch', state.label));
+      const next = s && n ? `${s}.${n + 1}` : null;
+      const at = next ? await patchNotesStart(next) : null;
+      if (at && Date.now() >= at) {
+        state.label = next;
+        from = at;
+        stmts.push(setMeta(env, 'tft_patch', state.label));
+      }
     }
-    stmts.push(...await findNewPatches(env, state, Date.now()));
+    stmts.push(...await findNewPatches(env, state, from || Date.now()));
     await env.DB.batch(stmts);
-  } catch (e) { /* Data Dragon이 안 되면 지난 값 사용 */ }
+  } catch (e) { /* 패치 노트를 못 읽으면 지난 값 사용 */ }
   return state;
 }
 
@@ -1297,6 +1316,25 @@ async function resetDecksIfRuleChanged(env) {
 // 지금 패치 말고 다른 패치 기록을 한 번 지움 (규칙 번호를 올리면 다시 한 번)
 // 2: 18.6이 나온 뒤 남은 18.5 기록 지움 (2026-11-05)
 const PATCHES_RULE = 2;
+// 2026-12-09 롤 Data Dragon 16.24에 19.2로 잘못 올라간 것 바로잡기 (한 번만): 19.2로 들어간 게임은 19.1c(12/9 오전 6시부터)로,
+// 패치 번호는 19.1로 되돌리고 자동으로 찾은 19.2는 지움. 19.2 패치 노트가 실제로 나왔으면 하지 않음
+async function fixWrong192(env) {
+  if (await getMeta(env, 'fix_19_2')) return false;
+  const stmts = [setMeta(env, 'fix_19_2', 1)];
+  if (await getMeta(env, 'tft_patch') === '19.2' && !(await patchNotesStart('19.2'))) {
+    let extra = [];
+    try { extra = JSON.parse(await getMeta(env, 'patch_extra') || '[]'); } catch (e) { /* 깨진 값이면 비움 */ }
+    stmts.push(
+      ...PATCH_TABLES.map(t => env.DB.prepare(`UPDATE ${t} SET patch = '19.1c' WHERE patch = '19.2'`)),
+      setMeta(env, 'tft_patch', '19.1'),
+      setMeta(env, 'patch_extra', JSON.stringify(extra.filter(e => e.patch !== '19.2'))),
+      env.DB.prepare("DELETE FROM meta WHERE k = 'patch_start:19.2'"));
+  }
+  await env.DB.batch(stmts);
+  if (env.SNAP) for (const path of SNAP_PATHS) await env.SNAP.delete(SNAP_KEY + path);
+  return true;
+}
+
 async function dropOldPatchesIfRuleChanged(env) {
   if (Number(await getMeta(env, 'patches_rule')) === PATCHES_RULE) return false;
   const keep = (await latestPatch(env)).patch;
@@ -1323,6 +1361,7 @@ async function collectOnce(env, now) {
   if (await resetDecksIfRuleChanged(env)) return;
   // 지금 패치 말고 다른 패치 기록을 한 번 지움 (그 회차는 지우기만)
   if (await dropOldPatchesIfRuleChanged(env)) return;
+  if (await fixWrong192(env)) return;
 
   // 6시간마다 오래된 기록 정리 (그 회차는 정리만)
   if (await cleanup(env, now)) return;
@@ -1357,7 +1396,16 @@ async function collectOnce(env, now) {
     if (!next) break;
     await env.DB.prepare('UPDATE players SET checked = ? WHERE puuid = ?').bind(now, next.puuid).run();
     budget--;
-    const ids = await riot(env, `https://${r.regional}.api.riotgames.com/tft/match/v1/matches/by-puuid/${next.puuid}/ids?count=30${range}`);
+    let ids;
+    try {
+      ids = await riot(env, `https://${r.regional}.api.riotgames.com/tft/match/v1/matches/by-puuid/${next.puuid}/ids?count=30${range}`);
+    } catch (e) {
+      if (e.code !== 'bad_puuid') throw e;
+      // Riot 키가 다른 앱 키로 바뀜 (2026-12-09 21시쯤 실제로 있었음: 모든 회차가 400으로 멈춤).
+      // 저장된 puuid는 모두 예전 키 것이라 명단을 비우고, 다음 회차에 새 키로 랭커 명단을 다시 받음
+      await env.DB.batch([env.DB.prepare('DELETE FROM players'), setMeta(env, 'ladder_at', 0)]);
+      throw e;
+    }
     if (!ids.length) continue;
     const seen = new Set((await env.DB
       .prepare(`SELECT id FROM seen WHERE id IN (${ids.map(() => '?').join(',')})`)
