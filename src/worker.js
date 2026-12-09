@@ -934,6 +934,17 @@ async function itemPairs(url, env) {
 // 챔피언 코스트·특성: 지금 패치 게임 기록으로 셈. 새 세트가 나오고 챔피언 자료(Community Dragon)가 아직 없을 때 씀
 // costs: { 챔피언 id: 코스트 } (rarity로), traits: { 챔피언 id: [시너지 id] } (30판 넘게 나온 챔피언만, unitTraitsFrom)
 const UNIT_TRAIT_MIN = 30;
+// 게임 기록으로는 잘못 나오는 19세트 챔피언 특성 (2026-12-10, 19.1c 공개 통계 사이트 목록과 맞춰 봄).
+// 모데카이저·라칸: 그 시너지가 빠진 판이 있어서 못 찾음. 잔나·비에고: 늘 같이 쓰는 덱의 시너지가 붙음.
+// 세라핀: 별 수에 따라 인디(1성) → 떠오르는 별(2성) → 슈퍼스타(3성)로 바뀌어서 "모든 판에 있는 시너지"가 없음.
+// Community Dragon에 19세트 챔피언 자료가 나오면 지우기
+const UNIT_TRAIT_FIX = {
+  DA_Mordekaiser19: ['DA_Pentakill19', 'DA_Arcanist19'],
+  DA_Rakan19: ['DA_Choreographer19', 'DA_Virtuosos19', 'DA_Rakan19_UniqueTrait'],
+  DA_Janna19: ['DA_Heavenscale19', 'DA_Janna19_UniqueTrait'],
+  DA_Viego19: ['DA_Pentakill19', 'DA_Choreographer19'],
+  DA_Seraphine19_Indie: ['DA_Seraphine19_IndieTrait', 'DA_Seraphine19_RisingStarTrait', 'DA_Seraphine19_SuperstarTrait'],
+};
 async function unitCosts(env) {
   const patch = await defaultPatch(env, TIERS);
   if (!patch) return json({ patch: null, costs: {}, traits: {} });
@@ -944,7 +955,10 @@ async function unitCosts(env) {
       WHERE t.patch = ? AND t.n = g.n`).bind(patch).all(),
     env.DB.prepare('SELECT a, b, n FROM t_unit_pairs WHERE patch = ?').bind(patch).all(),
   ]);
-  return json({ patch, costs: Object.fromEntries(costRows.results.map(r => [r.unit, RARITY_COST[r.rarity] || 1])), traits: unitTraitsFrom(sums.results, pairs.results) });
+  const costs = Object.fromEntries(costRows.results.map(r => [r.unit, RARITY_COST[r.rarity] || 1]));
+  const traits = unitTraitsFrom(sums.results, pairs.results);
+  for (const [unit, list] of Object.entries(UNIT_TRAIT_FIX)) if (costs[unit]) traits[unit] = list;
+  return json({ patch, costs, traits });
 }
 
 // 후보 시너지 중 진짜 특성 고르기. "늘 같이 있던 시너지"만으로는 늘 같이 쓰는 챔피언의 시너지까지 붙음 (예: 아리 + 경호대 챔피언)
