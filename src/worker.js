@@ -183,6 +183,9 @@ const PATCHES = [
   ['18.3', '2026-09-23'], ['18.3b', '2026-09-28'], ['18.3c', '2026-09-29'],
   ['18.4', '2026-10-07'], ['18.4b', '2026-10-08'],
   ['18.5', '2026-10-21'], ['18.5b', '2026-10-23'], ['18.5c', '2026-10-28'],
+  // 19세트: 19.1b는 한국어 패치 노트의 "12월 4일". 19.1c는 영어 노트 12월 8일(미국) 밸런스 패치라 한국은 12월 9일 아침부터로 봄
+  // (한국어 노트에 아직 없음. 12월 7일(미국) 노트는 버그 수정만이라 글자를 붙이지 않음)
+  ['19.1', '2026-12-02'], ['19.1b', '2026-12-04'], ['19.1c', '2026-12-09'],
 ].map(([patch, start]) => ({ patch, start, from: Date.parse(start + 'T06:00:00+09:00') }));
 // 다음 세트 시작 시각 (라이엇 일정: 19.1 패치, 한국 시간 오전 6시). 이 시각이 지나면 새 세트 첫 게임이 모이기 전이라도
 // 지난 세트 통계는 화면에 보여 주지 않음 (지난 세트 기록은 새 세트 첫 게임이 들어올 때 지움). 일정이 바뀌면 여기만 고치면 됨
@@ -228,13 +231,16 @@ function patchForTime(ms, state) {
 
 // 공식 패치 노트(한국어)의 "추가 패치 노트" 날짜들 → 핫픽스 시작 시각 (오래된 순). 없거나 못 읽으면 []
 // 예) 18.5 노트에 "10월 23일", "10월 28일" → 18.5b, 18.5c
+// 19세트(2026-12)부터 페이지 모양이 바뀜: "추가 패치 노트" 칸(fragmentId "MID-PATCH UPDATES")의 날짜가
+// <p class="character-ability-title">12월 4일</p> 또는 {"title":"12월 4일", ...}로 들어 있음. 예전 모양(<h4>10월 23일</h4>)도 읽음
 function hotfixDates(html, baseFrom) {
   const s = html.replace(/\\u003c/g, '<').replace(/\\u003e/g, '>').replace(/\\"/g, '"');
-  const at = s.indexOf('patch-midpatch-updates');
-  if (at < 0) return [];
+  const at = [s.indexOf('patch-midpatch-updates'), s.indexOf('MID-PATCH UPDATES'), s.indexOf('추가 패치 노트')].filter(i => i >= 0);
+  if (!at.length) return [];
   const year = new Date(baseFrom + 9 * 3600e3).getUTCFullYear();
   const out = new Set();
-  for (const m of s.slice(at).matchAll(/<h\d[^>]*>\s*(\d{1,2})월\s*(\d{1,2})일\s*<\/h\d>/g)) {
+  const date = /(?:<h\d[^>]*>|<p[^>]*character-ability-title[^>]*>|"title":")\s*(\d{1,2})월\s*(\d{1,2})일\s*(?:<\/h\d>|<\/p>|")/g;
+  for (const m of s.slice(Math.min(...at)).matchAll(date)) {
     const day = (y) => Date.parse(`${y}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}T06:00:00+09:00`);
     let from = day(year);
     if (from < baseFrom - 86400e3) from = day(year + 1); // 12월 패치의 1월 핫픽스
@@ -259,7 +265,14 @@ async function findNewPatches(env, state, now) {
   const base = list.find(p => p.patch === state.label);
   try {
     const res = await fetch(`https://teamfighttactics.leagueoflegends.com/ko-kr/news/game-updates/teamfight-tactics-patch-${state.label.replace('.', '-')}`);
-    if (res.ok) hotfixDates(await res.text(), base.from).forEach((from, i) => add(state.label + String.fromCharCode(98 + i), from));
+    // 일정표(PATCHES)에 이미 있는 핫픽스와 하루 안쪽으로 겹치는 날짜는 같은 핫픽스로 보고 건너뜀.
+    // 새 날짜는 그 패치의 마지막 글자 다음 글자로 (19.1c 다음은 19.1d)
+    if (res.ok) hotfixDates(await res.text(), base.from).forEach(from => {
+      const same = list.filter(p => basePatch(p.patch) === state.label);
+      if (same.some(p => p.patch !== state.label && Math.abs(p.from - from) <= 86400e3)) return;
+      const last = same.map(p => p.patch.slice(state.label.length)).sort().pop() || '';
+      add(state.label + String.fromCharCode(last ? last.charCodeAt(0) + 1 : 98), from);
+    });
   } catch (e) { /* 패치 노트를 못 읽으면 핫픽스 없이 */ }
   if (stmts.length) stmts.push(setMeta(env, 'patch_extra', JSON.stringify(state.extra)));
   return stmts;

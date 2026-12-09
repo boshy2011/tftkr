@@ -15,7 +15,7 @@ let src = readFileSync(new URL('src/worker.js', root), 'utf8')
 src = `import { bulkInsert } from ${JSON.stringify(new URL('src/db.js', root).href)};\n` +
   `import { PG_SCHEMA } from ${JSON.stringify(new URL('src/schema-pg.js', root).href)};\n` +
   `import { UNIT_FORMS, FORM_UNIT_TRAITS, FORM_EMBLEMS } from ${JSON.stringify(new URL('src/unit-forms.js', root).href)};\n` +
-  src + '\nexport { NEXT_SET, save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, unitCosts, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, pickPlayer };\n';
+  src + '\nexport { NEXT_SET, save, stats, deck, status, addMatch, itemPairs, itemBuilds, refreshLadder, setMeta, getMeta, cleanup, collectRange, emblems, unitCosts, resetDecksIfRuleChanged, dropOldPatchesIfRuleChanged, PG_SCHEMA, TIER_ORDER, pickPlayer, hotfixDates, patchForTime, PATCHES };\n';
 const file = join(dir, 'worker-test.mjs');
 writeFileSync(file, src);
 const w = await import(pathToFileURL(file).href);
@@ -257,13 +257,16 @@ const unitsAfter = Number((await pgl.query('SELECT COUNT(*) AS n FROM t_unit_ite
 ok(firstReset && decksLeft === 0 && unitsAfter === unitsBefore && !(await w.resetDecksIfRuleChanged(env)), `덱 규칙 변경 시 덱 통계 초기화: 남은 덱 ${decksLeft}, 챔피언 ${unitsBefore}→${unitsAfter}`);
 
 
-// 지금 패치(18.5c) 말고 다른 패치 기록만 한 번 지움
+// 지금 패치(일정표의 마지막 패치, 지금은 19.1c) 말고 다른 패치 기록만 한 번 지움
+const LAST = w.PATCHES[w.PATCHES.length - 1];
 await pgl.query("INSERT INTO t_unit_items (patch, tier, unit, item, n, place_sum) VALUES ('18.5b', 'MASTER', 'TFT18_Sett', '', 1, 1)");
+for (const t of ['t_unit_items', 't_patches']) await pgl.query(`UPDATE ${t} SET patch = '${LAST.patch}' WHERE patch = '18.5c'`);
 await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('18.5b', 'MASTER', 1, 0)");
 const droppedOld = await w.dropOldPatchesIfRuleChanged(env);
-const oldLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_unit_items WHERE patch <> '18.5c'")).rows[0].n) + Number((await pgl.query("SELECT COUNT(*) AS n FROM t_patches WHERE patch <> '18.5c'")).rows[0].n);
-const curLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_unit_items WHERE patch = '18.5c'")).rows[0].n);
-ok(droppedOld && oldLeft === 0 && curLeft === unitsAfter && !(await w.dropOldPatchesIfRuleChanged(env)), `지난 패치 기록 삭제: 남은 지난 패치 ${oldLeft}개, 18.5c 챔피언 ${curLeft}개`);
+const oldLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_unit_items WHERE patch <> $1", [LAST.patch])).rows[0].n) + Number((await pgl.query("SELECT COUNT(*) AS n FROM t_patches WHERE patch <> $1", [LAST.patch])).rows[0].n);
+const curLeft = Number((await pgl.query("SELECT COUNT(*) AS n FROM t_unit_items WHERE patch = $1", [LAST.patch])).rows[0].n);
+ok(droppedOld && oldLeft === 0 && curLeft === unitsAfter && !(await w.dropOldPatchesIfRuleChanged(env)), `지난 패치 기록 삭제: 남은 지난 패치 ${oldLeft}개, ${LAST.patch} 챔피언 ${curLeft}개`);
+for (const t of ['t_unit_items', 't_patches']) await pgl.query(`UPDATE ${t} SET patch = '18.5c' WHERE patch = '${LAST.patch}'`); // 아래 시험들은 18세트 기록으로 함
 
 // 수집 차례: 회차(분)마다 티어 묶음을 돌아가며 고르고, 그 묶음에서 오래전에 본 사람 먼저. 차례 묶음에 아무도 없으면 위 티어 먼저
 {
@@ -276,19 +279,19 @@ ok(droppedOld && oldLeft === 0 && curLeft === unitsAfter && !(await w.dropOldPat
 }
 
 
-// 수집 기간: 지금 패치(18.5c)만 계속 (목표 없음)
+// 수집 기간: 지금 패치(일정표의 마지막 패치)만 계속 (목표 없음)
 await w.setMeta(env, 'tft_set', 18).run();
 const r1 = await w.collectRange(env);
-ok(r1.includes('startTime=' + Date.parse('2026-10-28T06:00:00+09:00') / 1000) && !r1.includes('endTime'), `지금 패치만 모음: ${r1}`);
-await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('18.5c', 'GOLD', 20000, 0)");
+ok(r1.includes('startTime=' + LAST.from / 1000) && !r1.includes('endTime'), `지금 패치만 모음: ${r1}`);
+await pgl.query("INSERT INTO t_patches (patch, tier, matches, updated) VALUES ('" + LAST.patch + "', 'GOLD', 20000, 0)");
 const r2 = await w.collectRange(env);
 ok(r2 === r1, `많이 모여도 지난 패치로 넘어가지 않고 지금 패치만: ${r2}`);
 await pgl.query("DELETE FROM t_patches WHERE tier = 'GOLD'");
-// 자동으로 찾은 새 패치(18.6, 오전 7:40에 알아챔)가 있으면 그 패치 시작(그날 오전 6시)부터만 모음
-await w.setMeta(env, 'patch_extra', JSON.stringify([{ patch: '18.6', from: Date.parse('2026-11-04T07:40:00+09:00') }])).run();
+// 자동으로 찾은 새 패치(19.2, 오전 7:40에 알아챔)가 있으면 그 패치 시작(그날 오전 6시)부터만 모음
+await w.setMeta(env, 'patch_extra', JSON.stringify([{ patch: '19.2', from: Date.parse('2026-12-16T07:40:00+09:00') }])).run();
 const r3 = await w.collectRange(env);
 await w.setMeta(env, 'patch_extra', '[]').run();
-ok(r3 === '&startTime=' + Date.parse('2026-11-04T06:00:00+09:00') / 1000, `새 패치가 나오면 그 패치 시작(오전 6시)부터만 모음: ${r3}`);
+ok(r3 === '&startTime=' + Date.parse('2026-12-16T06:00:00+09:00') / 1000, `새 패치가 나오면 그 패치 시작(오전 6시)부터만 모음: ${r3}`);
 
 // 정리: 세트 19가 시작됐다고 치고, 오래된 게임 목록과 세트 18 통계가 지워지는지
 await pgl.query("INSERT INTO seen (id, created) VALUES ('KR_old', $1)", [Date.now() - 40 * 86400e3]);
@@ -380,7 +383,7 @@ ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 �
   const after = (await pgl.query('SELECT patch, SUM(matches) AS m FROM t_patches GROUP BY patch')).rows.map(r => r.patch + ':' + r.m).join(',');
   const decks = (await pgl.query('SELECT DISTINCT patch FROM t_decks')).rows.map(r => r.patch).join(',');
   const s19 = await read(await w.stats(new URL('https://x/api/stats?type=decks&tiers=DIAMOND&set=19'), env));
-  ok(before.startsWith('18.') && after === '19.1:1' && decks === '19.1' && s19.patch === '19.1' && await w.getMeta(env, 'tft_set') === '19',
+  ok(before.startsWith('18.') && after === LAST.patch + ':1' && decks === LAST.patch && s19.patch === LAST.patch && await w.getMeta(env, 'tft_set') === '19',
     `새 세트 시작: 전 ${before} → 후 ${after}, 덱 ${decks}, 화면 패치 ${s19.patch}`);
 }
 
@@ -425,4 +428,19 @@ ok(!(await w.cleanup(env, Date.now())), '6시간 안에는 다시 정리하지 �
   const t = (await read(await w.unitCosts(env))).traits;
   ok(JSON.stringify(t.TFT18_Garen) === '["TFT18_Knight"]' && JSON.stringify(t.TFT18_Kaisa) === '["TFT18_Knight"]' && JSON.stringify(t.TFT18_Wukong) === '["TFT18_Monkey"]',
     `늘 같이 쓰는 챔피언 시너지는 안 붙임: 가렌 ${t.TFT18_Garen}, 카이사 ${t.TFT18_Kaisa}, 오공 ${t.TFT18_Wukong}`);
+}
+
+// 핫픽스 날짜: 19세트부터 바뀐 패치 노트 모양(<p class="character-ability-title">, JSON "title")과 예전 모양(<h4>) 모두 읽음.
+// 19.1c는 일정표에 넣어 둠: 12월 9일 오전 6시부터 끝난 게임은 19.1c
+{
+  const base = Date.parse('2026-12-02T06:00:00+09:00');
+  const kst = ms => new Date(ms + 9 * 3600e3).toISOString().slice(5, 10);
+  const newPage = '<div>추가 패치 노트</div><div data-test><p id="character-ability-title" class="character-ability-title">12월 4일</p></div>' +
+    '{"fragmentId":"MID-PATCH UPDATES","title":"추가 패치 노트","characters":[{"changes":[{"title":"12월 4일","description":{}},{"title":"12월 9일","description":{}}]}]}';
+  const oldPage = '<section id="patch-midpatch-updates"><h4>10월 23일</h4><p>…</p><h4>10월 28일</h4></section>';
+  const a = w.hotfixDates(newPage, base).map(kst), b = w.hotfixDates(oldPage, Date.parse('2026-10-21T06:00:00+09:00')).map(kst);
+  const at = s => w.patchForTime(Date.parse(s), { label: '19.1', extra: [] });
+  ok(a.join() === '12-04,12-09' && b.join() === '10-23,10-28' && w.hotfixDates('<p>없음</p>', base).length === 0 &&
+    at('2026-12-03T12:00:00+09:00') === '19.1' && at('2026-12-05T12:00:00+09:00') === '19.1b' && at('2026-12-09T05:59:00+09:00') === '19.1b' && at('2026-12-09T06:00:00+09:00') === '19.1c',
+    `핫픽스 날짜: 새 모양 ${a}, 예전 모양 ${b}, 12/3 ${at('2026-12-03T12:00:00+09:00')}, 12/5 ${at('2026-12-05T12:00:00+09:00')}, 12/9 06시 ${at('2026-12-09T06:00:00+09:00')}`);
 }
