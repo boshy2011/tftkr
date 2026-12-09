@@ -1315,7 +1315,8 @@ async function resetDecksIfRuleChanged(env) {
 
 // 지금 패치 말고 다른 패치 기록을 한 번 지움 (규칙 번호를 올리면 다시 한 번)
 // 2: 18.6이 나온 뒤 남은 18.5 기록 지움 (2026-11-05)
-const PATCHES_RULE = 2;
+// 3: 사용자 요청으로 19.1c만 남기고 19.1(19.1b 기간 포함) 기록 지움 (2026-12-09)
+const PATCHES_RULE = 3;
 // 2026-12-09 롤 Data Dragon 16.24에 19.2로 잘못 올라간 것 바로잡기 (한 번만): 19.2로 들어간 게임은 19.1c(12/9 오전 6시부터)로,
 // 패치 번호는 19.1로 되돌리고 자동으로 찾은 19.2는 지움. 19.2 패치 노트가 실제로 나왔으면 하지 않음
 async function fixWrong192(env) {
@@ -1342,7 +1343,11 @@ async function dropOldPatchesIfRuleChanged(env) {
   await env.DB.batch([
     ...tables.map(t => env.DB.prepare(`DELETE FROM ${t} WHERE patch <> ?`).bind(keep)),
     setMeta(env, 'patches_rule', PATCHES_RULE),
+    // 지운 자리를 바로 돌려받게 다음 회차에 정리(VACUUM FULL)를 함
+    setMeta(env, 'cleanup_at', 0), setMeta(env, 'vacuum_at', 0),
   ]);
+  // 첫 화면용으로 미리 만들어 둔 순위도 지움 (지운 패치가 남아 보이지 않게)
+  if (env.SNAP) for (const path of SNAP_PATHS) await env.SNAP.delete(SNAP_KEY + path);
   return true;
 }
 
